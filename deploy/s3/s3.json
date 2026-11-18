@@ -1,0 +1,11 @@
+{
+  "identities": [
+    {
+      "name": "musicbox-dev",
+      "credentials": [
+        { "accessKey": "musicbox", "secretKey": "musicbox_dev" }
+      ],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

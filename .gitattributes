@@ -1,0 +1,4 @@
+* text=auto
+# script chạy trong container Linux phải giữ LF
+*.sh text eol=lf
+*.sql text eol=lf

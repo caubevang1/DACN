@@ -1,0 +1,55 @@
+# Môi trường phát triển. Chạy:  docker compose up -d
+# Mật khẩu lấy từ .env (sao chép từ .env.example); không có .env thì dùng giá trị dev mặc định bên dưới.
+# Dựng lại từ đầu (xóa dữ liệu):  docker compose down -v  rồi  docker compose up -d
+#
+# Hiện chưa có backend nên PostgreSQL tự tạo lược đồ từ V1 và nạp seed khi khởi tạo lần đầu.
+# Khi backend-api chạy Flyway (tuần 1), bỏ ba dòng mount 20_/30_/31_ để Flyway quản lý lược đồ.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-musicbox}
+      POSTGRES_USER: ${POSTGRES_USER:-musicbox}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-musicbox_dev}
+      MUSICBOX_API_PASSWORD: ${MUSICBOX_API_PASSWORD:-api_dev}
+      MUSICBOX_WORKER_PASSWORD: ${MUSICBOX_WORKER_PASSWORD:-worker_dev}
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./deploy/db/00_roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
+      - ./backend/src/main/resources/db/migration/V1__init.sql:/docker-entrypoint-initdb.d/20_schema.sql:ro
+      - ./database/seed/V1_1__seed_survey_2026_10.sql:/docker-entrypoint-initdb.d/30_seed_survey.sql:ro
+      - ./database/seed/V1_2__seed_demo.sql:/docker-entrypoint-initdb.d/31_seed_demo.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Kho tệp tương thích S3 (ảnh bảng giá, ảnh bài đăng, giấy tờ xác minh).
+  # MinIO đã ngừng phát hành image công khai nên dùng SeaweedFS; backend gọi qua AWS S3 SDK,
+  # đổi nhà cung cấp chỉ cần đổi S3_ENDPOINT. Khóa dev ở deploy/s3/s3.json.
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
+    ports:
+      - "127.0.0.1:8333:8333"   # S3 API
+    volumes:
+      - s3-data:/data
+      - ./deploy/s3/s3.json:/etc/seaweedfs/s3.json:ro
+
+  adminer:
+    image: adminer:4
+    ports:
+      - "127.0.0.1:8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # Thêm ở tuần 1: backend-api (profile api), backend-worker (profile worker), frontend, nginx
+
+volumes:
+  db-data:
+  s3-data:
