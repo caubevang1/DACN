@@ -4,20 +4,21 @@ Lược đồ (19 bảng): `backend/src/main/resources/db/migration/V1__init.sql
 
 ## Chạy trên máy
 
-Cần Docker Desktop. Từ thư mục gốc `DACN`:
+Cần Docker Desktop. Từ thư mục gốc dự án:
 
 ```
 docker compose up -d
+cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=api,dev
 ```
 
-Lần chạy đầu, PostgreSQL lần lượt:
-1. tạo role `musicbox_api`, `musicbox_worker` (`deploy/db/00_roles.sh`),
-2. tạo lược đồ từ `V1__init.sql`,
-3. nạp `database/seed/V1_1__seed_survey_2026_10.sql` và `V1_2__seed_demo.sql`.
+1. Lần khởi tạo đầu, container PostgreSQL tạo hai role `musicbox_api`, `musicbox_worker` (`deploy/db/00_roles.sh`).
+2. Khi API Server khởi động, Flyway (chạy bằng user chủ sở hữu `musicbox`) áp dụng `V1__init.sql`.
+3. Với profile `dev`, Flyway nạp thêm `database/seed/V1_1__seed_survey_2026_10.sql` và `V1_2__seed_demo.sql`.
+   Môi trường khác không bật `dev` nên không có dữ liệu mẫu.
 
 - Xem dữ liệu: http://localhost:8081 (Adminer). System `PostgreSQL`, Server `db`, User `musicbox`, Password `musicbox_dev`, Database `musicbox`.
 - Kết nối trực tiếp: `localhost:5433`. Có thể đăng nhập bằng `musicbox_api` / `api_dev` hoặc `musicbox_worker` / `worker_dev` để thử phân quyền.
-- Dựng lại từ đầu: `docker compose down -v` rồi `docker compose up -d`. Lệnh này xóa toàn bộ dữ liệu.
+- Dựng lại từ đầu: `docker compose down -v`, `docker compose up -d`, rồi chạy lại API Server. Lệnh này xóa toàn bộ dữ liệu.
 
 Mật khẩu ở trên chỉ dùng cho máy phát triển (đổi trong `.env`); cổng chỉ mở trên `127.0.0.1`.
 
@@ -78,9 +79,3 @@ WHERE 2 BETWEEN rt.min_capacity AND rt.max_capacity
 -- Tìm không dấu
 SELECT name FROM venues WHERE unaccent(lower(name)) LIKE '%man mat%';
 ```
-
-## Khi có backend (tuần 1)
-
-Flyway (profile `api`, user `musicbox`) quản lý lược đồ; ở profile `dev` thêm location `filesystem:../database/seed`
-để nạp seed. Khi đó bỏ ba dòng mount `20_schema.sql`, `30_seed_survey.sql`, `31_seed_demo.sql` trong `docker-compose.yml`
-(giữ `00_roles.sh`) rồi `docker compose down -v`.

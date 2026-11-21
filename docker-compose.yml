@@ -1,9 +1,11 @@
-# Môi trường phát triển. Chạy:  docker compose up -d
+# Hạ tầng cho môi trường phát triển: PostgreSQL + PostGIS, kho S3, Adminer.
+# Backend và frontend chạy trực tiếp trên máy (xem README).
+# Chạy:  docker compose up -d
 # Mật khẩu lấy từ .env (sao chép từ .env.example); không có .env thì dùng giá trị dev mặc định bên dưới.
 # Dựng lại từ đầu (xóa dữ liệu):  docker compose down -v  rồi  docker compose up -d
 #
-# Hiện chưa có backend nên PostgreSQL tự tạo lược đồ từ V1 và nạp seed khi khởi tạo lần đầu.
-# Khi backend-api chạy Flyway (tuần 1), bỏ ba dòng mount 20_/30_/31_ để Flyway quản lý lược đồ.
+# Lần khởi tạo đầu, PostgreSQL chỉ tạo hai role musicbox_api, musicbox_worker.
+# Lược đồ và dữ liệu seed do Flyway tạo khi backend chạy profile api.
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -19,9 +21,6 @@ services:
     volumes:
       - db-data:/var/lib/postgresql/data
       - ./deploy/db/00_roles.sh:/docker-entrypoint-initdb.d/00_roles.sh:ro
-      - ./backend/src/main/resources/db/migration/V1__init.sql:/docker-entrypoint-initdb.d/20_schema.sql:ro
-      - ./database/seed/V1_1__seed_survey_2026_10.sql:/docker-entrypoint-initdb.d/30_seed_survey.sql:ro
-      - ./database/seed/V1_2__seed_demo.sql:/docker-entrypoint-initdb.d/31_seed_demo.sql:ro
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
@@ -47,8 +46,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-
-  # Thêm ở tuần 1: backend-api (profile api), backend-worker (profile worker), frontend, nginx
 
 volumes:
   db-data:

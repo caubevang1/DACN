@@ -10,3 +10,4 @@ target/
 .vscode/
 *.iml
 docs/
+frontend/AGENTS.md

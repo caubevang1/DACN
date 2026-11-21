@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Hiện đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu và môi trường Docker; backend và frontend đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker) và khung frontend; các chức năng nghiệp vụ đang được xây dựng.
 
 ## Tính năng
 
@@ -36,8 +36,8 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 
 | Thành phần | Công nghệ |
 |---|---|
-| Frontend | Next.js, TypeScript, PWA, Leaflet + OpenStreetMap |
-| Backend | Spring Boot 3, Java 21, Spring AI (Gemini) |
+| Frontend | Next.js 16, TypeScript, Tailwind CSS, PWA, Leaflet + OpenStreetMap |
+| Backend | Spring Boot 4, Java 21, Spring AI (Gemini) |
 | Cơ sở dữ liệu | PostgreSQL 16, PostGIS, Flyway |
 | Lưu tệp | Kho tương thích S3 (SeaweedFS khi phát triển) |
 | Thông báo | Web Push (VAPID), Telegram Bot API, SMTP |
@@ -104,25 +104,56 @@ Quy ước:
 
 ## Chạy trên máy
 
-Yêu cầu: Docker Desktop.
+Docker chỉ chạy hạ tầng (cơ sở dữ liệu, kho S3, Adminer); backend và frontend chạy trực tiếp trên máy để tự nạp lại khi sửa mã.
+
+Yêu cầu: Docker Desktop, JDK 21, Node.js 22.
+
+**1. Hạ tầng**
 
 ```bash
 cp .env.example .env
 docker compose up -d
 ```
 
-| Dịch vụ | Địa chỉ |
+**2. Backend** (mỗi lệnh một cửa sổ terminal, chạy trong thư mục `backend`)
+
+```bash
+./mvnw spring-boot:run -Dspring-boot.run.profiles=api,dev      # API Server
+./mvnw spring-boot:run -Dspring-boot.run.profiles=worker,dev   # Worker
+```
+
+Lần chạy đầu, API Server dùng Flyway tạo lược đồ; profile `dev` nạp thêm dữ liệu mẫu ở `database/seed`.
+Trên Windows dùng `mvnw.cmd` nếu chạy bằng PowerShell hoặc CMD.
+
+**3. Frontend** (thư mục `frontend`)
+
+```bash
+npm install
+npm run dev
+```
+
+| Tiến trình | Địa chỉ |
 |---|---|
+| Frontend | http://localhost:3000 (chuyển tiếp `/api/*` sang API Server) |
+| API Server | http://localhost:8080, kiểm tra nhanh: http://localhost:8080/api/health |
+| Worker | không mở cổng HTTP |
 | PostgreSQL | `localhost:5433` (user `musicbox`, mật khẩu `musicbox_dev`) |
 | Adminer | http://localhost:8081 |
 | S3 API | http://localhost:8333 |
 
 Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
 
-Dựng lại từ đầu (xóa toàn bộ dữ liệu):
+Dựng lại cơ sở dữ liệu từ đầu (xóa toàn bộ dữ liệu), rồi chạy lại API Server để Flyway tạo lược đồ:
 
 ```bash
 docker compose down -v && docker compose up -d
+```
+
+### Kiểm thử
+
+```bash
+cd backend && ./mvnw test        # cần Docker: Testcontainers dựng PostgreSQL + PostGIS
+cd frontend && npm run lint && npm run build
 ```
 
 Chi tiết cơ sở dữ liệu, phân quyền và truy vấn mẫu: [database/README.md](database/README.md).

@@ -1,0 +1,4 @@
+# Máy phát triển: nạp thêm dữ liệu seed ở database/seed (đường dẫn tính từ thư mục backend).
+spring:
+  flyway:
+    locations: classpath:db/migration,filesystem:../database/seed

@@ -1,0 +1,20 @@
+# API Server: nhận mọi yêu cầu từ frontend, là nơi duy nhất ghi dữ liệu chính thức.
+server:
+  port: ${API_PORT:8080}
+
+spring:
+  datasource:
+    username: musicbox_api
+    password: ${MUSICBOX_API_PASSWORD:api_dev}
+  flyway:
+    enabled: true
+    # Flyway chạy bằng user chủ sở hữu lược đồ, không dùng role musicbox_api
+    user: ${POSTGRES_USER:musicbox}
+    password: ${POSTGRES_PASSWORD:musicbox_dev}
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

@@ -1,0 +1,24 @@
+# Cấu hình chung cho hai profile api và worker.
+# Chạy: ./mvnw spring-boot:run -Dspring-boot.run.profiles=api,dev   (hoặc worker,dev)
+spring:
+  application:
+    name: musicbox
+  config:
+    # Đọc biến từ ../.env (thư mục gốc dự án) nếu có; thiếu thì dùng giá trị mặc định bên dưới
+    import: optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${POSTGRES_DB:musicbox}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: none            # lược đồ chỉ do Flyway quản lý
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  threads:
+    virtual:
+      enabled: true
+
+musicbox:
+  zone: Asia/Ho_Chi_Minh        # múi giờ dùng để tính giờ mở cửa, khung giá, lịch trống

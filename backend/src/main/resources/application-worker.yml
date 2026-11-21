@@ -1,0 +1,11 @@
+# Worker: chạy nền, không nhận HTTP. Kết nối bằng role musicbox_worker,
+# role này không ghi được các bảng dữ liệu chính thức.
+spring:
+  main:
+    web-application-type: none
+    keep-alive: true            # giữ tiến trình chạy khi chưa có vòng lặp tác vụ
+  datasource:
+    username: musicbox_worker
+    password: ${MUSICBOX_WORKER_PASSWORD:worker_dev}
+  flyway:
+    enabled: false              # chỉ API Server chạy migration
