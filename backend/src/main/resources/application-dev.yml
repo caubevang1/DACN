@@ -2,3 +2,7 @@
 spring:
   flyway:
     locations: classpath:db/migration,filesystem:../database/seed
+
+musicbox:
+  auth:
+    cookie-secure: false        # máy phát triển chạy http://localhost

@@ -13,6 +13,15 @@ spring:
     password: ${POSTGRES_PASSWORD:musicbox_dev}
     locations: classpath:db/migration
 
+musicbox:
+  auth:
+    # Chuỗi base64 >= 32 byte (openssl rand -base64 32). Để trống chỉ được phép ở profile dev.
+    jwt-secret: ${JWT_SECRET:}
+    issuer: musicbox
+    access-token-ttl: 15m
+    refresh-token-ttl: 30d
+    cookie-secure: true         # chỉ gửi cookie refresh qua HTTPS
+
 management:
   endpoints:
     web:

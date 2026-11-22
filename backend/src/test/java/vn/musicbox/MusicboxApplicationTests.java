@@ -15,22 +15,12 @@ import javax.sql.DataSource;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import com.zaxxer.hikari.HikariDataSource;
 
-@Import(TestcontainersConfiguration.class)
-@SpringBootTest(properties = {
-        "spring.flyway.user=" + TestcontainersConfiguration.OWNER,
-        "spring.flyway.password=" + TestcontainersConfiguration.OWNER_PASSWORD
-})
-@AutoConfigureMockMvc
-@ActiveProfiles("api")
+@ApiIntegrationTest
 class MusicboxApplicationTests {
 
     @Autowired
@@ -62,7 +52,9 @@ class MusicboxApplicationTests {
 
     @Test
     void otherEndpointsRequireLogin() throws Exception {
-        mvc.perform(get("/api/venues")).andExpect(status().isForbidden());
+        mvc.perform(get("/api/venues"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
     }
 
     @Test

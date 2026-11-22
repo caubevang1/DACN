@@ -11,7 +11,7 @@ spring:
   jpa:
     open-in-view: false
     hibernate:
-      ddl-auto: none            # lược đồ chỉ do Flyway quản lý
+      ddl-auto: validate        # lược đồ chỉ do Flyway quản lý; Hibernate chỉ kiểm tra entity khớp bảng
     properties:
       hibernate:
         jdbc:

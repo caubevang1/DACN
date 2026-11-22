@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker) và khung frontend; các chức năng nghiệp vụ đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), khung frontend và chức năng tài khoản (đăng ký, đăng nhập, phân quyền); các chức năng nghiệp vụ khác đang được xây dựng.
 
 ## Tính năng
 
@@ -143,6 +143,12 @@ npm run dev
 
 Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
 
+Khi `JWT_SECRET` để trống, profile `dev` tự sinh khóa ký ngẫu nhiên: mỗi lần khởi động lại API Server, người dùng phải đăng nhập lại. Để giữ phiên, đặt một khóa cố định trong `.env`:
+
+```bash
+openssl rand -base64 32    # dán kết quả vào JWT_SECRET
+```
+
 Dựng lại cơ sở dữ liệu từ đầu (xóa toàn bộ dữ liệu), rồi chạy lại API Server để Flyway tạo lược đồ:
 
 ```bash
@@ -162,4 +168,7 @@ Chi tiết cơ sở dữ liệu, phân quyền và truy vấn mẫu: [database/R
 
 - Không commit `.env`; mọi khóa API và mật khẩu khai báo qua biến môi trường (xem `.env.example`).
 - Mật khẩu và khóa trong `docker-compose.yml`, `deploy/s3/s3.json` chỉ dùng cho máy phát triển; các cổng chỉ mở trên `127.0.0.1`.
+- Mật khẩu băm bằng bcrypt. Access token JWT (HS256) sống 15 phút, chỉ giữ trong bộ nhớ trình duyệt; refresh token nằm trong cookie `HttpOnly`, `SameSite=Strict`, giới hạn đường dẫn `/api/auth`, và chỉ lưu mã băm SHA-256 trong cơ sở dữ liệu.
+- Refresh token xoay vòng mỗi lần làm mới; dùng lại token đã thu hồi bị coi là bị đánh cắp và mọi phiên của tài khoản đó bị thu hồi. Đổi mật khẩu đăng xuất mọi thiết bị khác.
+- Ngoài môi trường `dev`, API Server từ chối khởi động nếu thiếu `JWT_SECRET`.
 - Dữ liệu seed khảo sát chỉ dùng để phát triển và kiểm thử.
