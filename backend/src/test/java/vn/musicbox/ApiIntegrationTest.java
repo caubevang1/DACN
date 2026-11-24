@@ -20,6 +20,8 @@ import org.springframework.test.context.ActiveProfiles;
 @SpringBootTest(properties = {
         "spring.flyway.user=" + TestcontainersConfiguration.OWNER,
         "spring.flyway.password=" + TestcontainersConfiguration.OWNER_PASSWORD,
+        // nạp cả dữ liệu khảo sát và dữ liệu mẫu như profile dev
+        "spring.flyway.locations=classpath:db/migration,filesystem:../database/seed",
         "musicbox.auth.jwt-secret=dGVzdC1zZWNyZXQtZm9yLWp3dC1zaWduaW5nLTMyLWJ5dGVz"
 })
 @AutoConfigureMockMvc

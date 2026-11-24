@@ -52,7 +52,7 @@ class MusicboxApplicationTests {
 
     @Test
     void otherEndpointsRequireLogin() throws Exception {
-        mvc.perform(get("/api/venues"))
+        mvc.perform(get("/api/me"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
     }

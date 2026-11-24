@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), khung frontend và chức năng tài khoản (đăng ký, đăng nhập, phân quyền); các chức năng nghiệp vụ khác đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) và tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn); các chức năng nghiệp vụ khác đang được xây dựng.
 
 ## Tính năng
 
@@ -30,7 +30,7 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 - **AI luôn có người duyệt.** Mọi kết quả AI đi qua một đường: nguồn → tác vụ → đề xuất → duyệt → dữ liệu chính thức. Worker kết nối cơ sở dữ liệu bằng một role không có quyền ghi bảng chính thức, nên kể cả khi mã nguồn lỗi, kết quả AI cũng không thể bỏ qua bước duyệt.
 - **Chống đặt trùng ở tầng cơ sở dữ liệu.** Đơn đặt lưu khoảng thời gian `tstzrange` với exclusion constraint; hai yêu cầu đặt cùng lúc thì chỉ một đơn thành công.
 - **Hàng đợi tác vụ trong PostgreSQL.** Dùng `FOR UPDATE SKIP LOCKED` và `LISTEN/NOTIFY`, không cần message broker riêng.
-- **Tìm kiếm địa lý.** PostGIS cho tìm quán gần, `pg_trgm` và `unaccent` cho tìm theo tên không dấu.
+- **Tìm kiếm địa lý.** PostGIS cho tìm quán gần, `pg_trgm` và `unaccent` cho tìm theo tên không dấu. Giờ mở cửa qua đêm, mở 24 giờ và khung giá vắt qua nửa đêm được xử lý bằng hàm SQL (`venue_open_at`, `venue_open_during`, `price_rule_overlaps`).
 
 ## Công nghệ
 

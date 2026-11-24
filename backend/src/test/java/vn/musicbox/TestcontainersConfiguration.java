@@ -3,6 +3,7 @@ package vn.musicbox;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -22,5 +23,12 @@ public class TestcontainersConfiguration {
                 .withUsername(OWNER)
                 .withPassword(OWNER_PASSWORD)
                 .withInitScript("db/test-roles.sql");
+    }
+
+    /** Thay đồng hồ hệ thống để test đặt được "bây giờ" (giờ mở cửa, hạn sự kiện, bảng giá cũ). */
+    @Bean
+    @Primary
+    MutableClock mutableClock() {
+        return new MutableClock();
     }
 }
