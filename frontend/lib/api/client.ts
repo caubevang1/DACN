@@ -10,6 +10,8 @@ export class ApiError extends Error {
     message: string,
     /** Lỗi theo từng trường khi dữ liệu không hợp lệ */
     readonly fieldErrors: Record<string, string> = {},
+    /** Nội dung phản hồi lỗi gốc, ví dụ báo cáo nhập CSV */
+    readonly body?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -25,7 +27,9 @@ type RequestOptions = {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (options.body !== undefined) headers["Content-Type"] = "application/json";
+  // FormData (tải tệp): để trình duyệt tự đặt Content-Type multipart kèm boundary
+  const isForm = options.body instanceof FormData;
+  if (options.body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   if (options.accessToken) headers.Authorization = `Bearer ${options.accessToken}`;
 
   let res: Response;
@@ -33,7 +37,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     res = await fetch(`/api${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined ? undefined : isForm ? (options.body as FormData) : JSON.stringify(options.body),
       credentials: "same-origin",
       cache: "no-store",
       signal: options.signal,
@@ -53,7 +57,8 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
       res.status,
       problem.code ?? "HTTP_" + res.status,
       problem.detail ?? "Đã có lỗi xảy ra, vui lòng thử lại",
-      problem.errors ?? {},
+      problem.errors && !Array.isArray(problem.errors) ? problem.errors : {},
+      data,
     );
   }
   return data as T;

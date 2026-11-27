@@ -1,0 +1,112 @@
+package vn.musicbox.venue.dto;
+
+import java.util.List;
+
+import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+
+/** Dữ liệu của trang quản trị quán. */
+public final class AdminVenueDtos {
+
+    private AdminVenueDtos() {
+    }
+
+    /** Khung tọa độ bao Hà Nội (sau mở rộng 2008), dùng để chặn nhập nhầm kinh độ/vĩ độ. */
+    public static final double LAT_MIN = 20.5;
+    public static final double LAT_MAX = 21.4;
+    public static final double LNG_MIN = 105.2;
+    public static final double LNG_MAX = 106.1;
+
+    public record AdminVenueRow(long id, String slug, String name, String ward, String status, String chain,
+            boolean hasLocation, String ownerEmail, int dataVersion) {
+    }
+
+    public record AdminVenuePage(List<AdminVenueRow> items, long total, int page, int size) {
+    }
+
+    public record ChainOption(String slug, String name) {
+    }
+
+    /**
+     * Form tạo/sửa quán; cũng dùng để kiểm tra từng dòng CSV.
+     * {@code dataVersion} bắt buộc khi sửa: lệch với cơ sở dữ liệu nghĩa là người khác vừa sửa.
+     */
+    public record VenueForm(
+            @NotBlank(message = "Vui lòng nhập tên quán")
+            @Size(max = 200, message = "Tên quán tối đa 200 ký tự")
+            String name,
+
+            @Size(max = 300, message = "Địa chỉ tối đa 300 ký tự")
+            String address,
+
+            @Size(max = 100, message = "Tên phường tối đa 100 ký tự")
+            String ward,
+
+            Double lat,
+            Double lng,
+
+            @Size(max = 30, message = "Số điện thoại không hợp lệ")
+            String phone,
+
+            @Pattern(regexp = "ACTIVE|HIDDEN|CLOSED", message = "Trạng thái không hợp lệ")
+            String status,
+
+            @Size(max = 100)
+            String chainSlug,
+
+            @Size(max = 500, message = "Đường dẫn quá dài")
+            @Pattern(regexp = "^$|^https://\\S+$", message = "Fanpage phải là đường dẫn bắt đầu bằng https://")
+            String fanpageUrl,
+
+            @Min(value = 30, message = "Thời gian đặt tối thiểu từ 30 phút")
+            @Max(value = 600, message = "Thời gian đặt tối thiểu tối đa 600 phút")
+            Integer minBookingMinutes,
+
+            Integer dataVersion) {
+
+        @AssertTrue(message = "Cần nhập cả vĩ độ và kinh độ")
+        public boolean isCoordinatesPaired() {
+            return (lat == null) == (lng == null);
+        }
+
+        @AssertTrue(message = "Tọa độ nằm ngoài Hà Nội (kiểm tra lại thứ tự vĩ độ, kinh độ)")
+        public boolean isCoordinatesInHanoi() {
+            if (lat == null || lng == null) {
+                return true;
+            }
+            return lat >= LAT_MIN && lat <= LAT_MAX && lng >= LNG_MIN && lng <= LNG_MAX;
+        }
+
+        @AssertTrue(message = "Số điện thoại không hợp lệ")
+        public boolean isPhoneValid() {
+            return phone == null || phone.isBlank() || phone.replaceAll("[\\s.]", "").matches("^(0|\\+84)[0-9]{9,10}$");
+        }
+
+        @AssertTrue(message = "Thời gian đặt tối thiểu phải là bội số của 30 phút")
+        public boolean isMinBookingStep() {
+            return minBookingMinutes == null || minBookingMinutes % 30 == 0;
+        }
+    }
+
+    public record VenueEditView(long id, String slug, String name, String address, String ward, Double lat,
+            Double lng, String phone, String status, String chainSlug, String fanpageUrl, int minBookingMinutes,
+            int dataVersion, String ownerEmail) {
+    }
+
+    public record ImportReport(boolean dryRun, int total, List<CreatedRow> created, List<SkippedRow> skipped,
+            List<RowError> errors) {
+    }
+
+    public record CreatedRow(long line, String name, String slug, String chain, boolean newChain) {
+    }
+
+    public record SkippedRow(long line, String name, String reason) {
+    }
+
+    public record RowError(long line, String message) {
+    }
+}

@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) và tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn); các chức năng nghiệp vụ khác đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV); các chức năng nghiệp vụ khác đang được xây dựng.
 
 ## Tính năng
 

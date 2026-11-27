@@ -79,3 +79,24 @@ WHERE 2 BETWEEN rt.min_capacity AND rt.max_capacity
 -- Tìm không dấu
 SELECT name FROM venues WHERE unaccent(lower(name)) LIKE '%man mat%';
 ```
+
+## Hiệu năng tra cứu
+
+Yêu cầu: truy vấn tra cứu và tìm gần trả về dưới 500 ms. Script `database/perf/search_explain.sql` chạy `EXPLAIN (ANALYZE, BUFFERS)` cho đúng các câu SQL backend sinh ra:
+
+```bash
+docker compose exec -T db psql -U musicbox -d musicbox < database/perf/search_explain.sql
+```
+
+Kết quả đo trên dữ liệu seed (71 quán, PostgreSQL 16 + PostGIS 3.4 trong Docker, máy phát triển):
+
+| Truy vấn | Kế hoạch chính | Thời gian thực thi |
+|---|---|---|
+| Tìm gần 3 km, sắp theo khoảng cách | Bitmap Index Scan `venues_location_gist` | 17,1 ms |
+| Tìm tên không dấu "man mat" | Seq Scan (bảng nhỏ, planner bỏ qua `venues_name_search_trgm`) | 1,4 ms |
+| Lọc 5 người + giá ≤ 120k + tối thứ 6 19:00–23:00 | Index Scan `price_lists_one_active`, `venues_pkey` | 2,1 ms |
+| Quán đang mở lúc 01:00 (giờ qua đêm) | Seq Scan + `venue_open_at` | 1,1 ms |
+| Chi tiết quán theo slug + bảng giá | Seq Scan (bảng nhỏ) | 0,1 ms |
+
+Cả vòng HTTP cũng được kiểm tra bằng test `SearchPerformanceTests` (7 truy vấn chính, lần chậm nhất trong 5 lần phải < 500 ms).
+Khi số quán tăng, chỉ mục trigram `venues_name_search_trgm` và chỉ mục `UNIQUE (slug)` sẽ được planner dùng thay cho Seq Scan.
