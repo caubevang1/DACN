@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import JobTrigger from "@/components/admin/JobTrigger";
 import VenueImport from "@/components/admin/VenueImport";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -64,7 +65,13 @@ export default function AdminVenueList() {
         <button type="submit" className="rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium dark:border-zinc-700">
           Lọc
         </button>
-        <Link href="/admin/venues/new" className="ml-auto rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
+        <JobTrigger
+          path="/admin/venues/scan-duplicates"
+          label="Quét quán trùng"
+          done="Đã đưa vào hàng đợi."
+          className="ml-auto"
+        />
+        <Link href="/admin/venues/new" className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900">
           + Thêm quán
         </Link>
       </form>

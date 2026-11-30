@@ -1,5 +1,8 @@
 package vn.musicbox.shared.exception;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
@@ -12,6 +15,7 @@ public class ApiException extends RuntimeException {
     private final HttpStatus status;
     private final String code;
     private final HttpHeaders headers = new HttpHeaders();
+    private final Map<String, Object> properties = new LinkedHashMap<>();
 
     public ApiException(HttpStatus status, String code, String message) {
         super(message);
@@ -34,6 +38,16 @@ public class ApiException extends RuntimeException {
 
     public ApiException withHeader(String name, String value) {
         headers.add(name, value);
+        return this;
+    }
+
+    /** Thuộc tính thêm trong ProblemDetail, ví dụ {@code problems}: danh sách lỗi quy tắc của bảng giá. */
+    public Map<String, Object> properties() {
+        return properties;
+    }
+
+    public ApiException withProperty(String name, Object value) {
+        properties.put(name, value);
         return this;
     }
 

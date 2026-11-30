@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV); các chức năng nghiệp vụ khác đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất); các chức năng nghiệp vụ khác đang được xây dựng.
 
 ## Tính năng
 
@@ -123,6 +123,7 @@ docker compose up -d
 ```
 
 Lần chạy đầu, API Server dùng Flyway tạo lược đồ; profile `dev` nạp thêm dữ liệu mẫu ở `database/seed`.
+Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`.
 Trên Windows dùng `mvnw.cmd` nếu chạy bằng PowerShell hoặc CMD.
 
 **3. Frontend** (thư mục `frontend`)
@@ -142,6 +143,8 @@ npm run dev
 | S3 API | http://localhost:8333 |
 
 Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
+
+**Thử pipeline AI:** đăng nhập `admin@example.com`, vào **Quản trị → Nguồn**, chọn quán, tải lên một ảnh bảng giá. Vài giây sau (khoảng 8–10 giây với Gemini Flash) nguồn hiện "Có thông tin mới" kèm nút **Duyệt**. Trang duyệt đặt ảnh gốc cạnh bảng giá đề xuất, tô màu khung giá mới hoặc đổi giá; sửa được trước khi duyệt. Duyệt xong, trang quán hiện giá mới kèm nguồn và ngày đăng. Trang **Tác vụ** liệt kê tác vụ lỗi và cho chạy lại.
 
 Khi `JWT_SECRET` để trống, profile `dev` tự sinh khóa ký ngẫu nhiên: mỗi lần khởi động lại API Server, người dùng phải đăng nhập lại. Để giữ phiên, đặt một khóa cố định trong `.env`:
 

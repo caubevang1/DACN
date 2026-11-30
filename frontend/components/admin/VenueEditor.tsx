@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import JobTrigger from "@/components/admin/JobTrigger";
 import LazyPinMap from "@/components/admin/LazyPinMap";
 import FormField, { FormMessage, SubmitButton } from "@/components/auth/FormField";
 import { ApiError } from "@/lib/api/client";
@@ -139,11 +140,18 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
             </label>
           )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <SubmitButton pending={pending}>{venue ? "Lưu thay đổi" : "Thêm quán"}</SubmitButton>
           <Link href="/admin/venues" className="text-sm text-zinc-500 hover:underline">
             Hủy
           </Link>
+          {venue && !merged && (
+            <JobTrigger
+              path={`/admin/venues/${venue.id}/geocode`}
+              label="Chuẩn hóa địa chỉ"
+              done="Đang tìm tọa độ (lưu địa chỉ trước khi bấm)."
+            />
+          )}
           {venue && (
             <Link href={`/venues/${venue.slug}`} className="ml-auto text-sm underline" target="_blank">
               Xem trang quán

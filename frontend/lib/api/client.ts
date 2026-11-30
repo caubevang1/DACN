@@ -64,6 +64,25 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return data as T;
 }
 
+/** Tải tệp nhị phân (ảnh) từ API cần đăng nhập. */
+export async function apiBlob(path: string, accessToken: string): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, "NETWORK_ERROR", "Không kết nối được máy chủ, vui lòng thử lại");
+  }
+  if (!res.ok) {
+    const problem = (safeParse(await res.text()) ?? {}) as { code?: string; detail?: string };
+    throw new ApiError(res.status, problem.code ?? "HTTP_" + res.status, problem.detail ?? "Không tải được tệp");
+  }
+  return res.blob();
+}
+
 function safeParse(text: string): unknown {
   try {
     return JSON.parse(text);

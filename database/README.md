@@ -32,6 +32,20 @@ Mật khẩu ở trên chỉ dùng cho máy phát triển (đổi trong `.env`);
 
 Worker không ghi được `reviewer_id` nên không thể tự chuyển đề xuất sang `APPROVED`/`REJECTED` (CHECK trên `proposals` chặn).
 
+## Luồng pipeline AI
+
+```
+sources ──(cùng transaction)──► jobs ──LISTEN/NOTIFY──► Worker ──► proposals (PENDING) ──duyệt──► price_lists / events / venues
+```
+
+1. Quản trị viên tải ảnh hoặc dán bài đăng: tệp lưu vào kho S3, rồi một transaction thêm `sources` và `jobs` (`extract_price`, `read_post`). Trigger `jobs_notify` gửi `pg_notify('jobs', type)` để worker thức ngay; worker vẫn quét dự phòng mỗi 15 giây.
+2. Worker nhận tác vụ bằng `FOR UPDATE SKIP LOCKED` (nhiều luồng, nhiều tiến trình không giành nhau), khóa 5 phút; tác vụ chạy quá hạn được nhận lại. Lỗi tạm thời thử lại sau 1, 5, 30 phút, quá 4 lần chạy thì `FAILED` (chạy lại ở trang Tác vụ).
+3. Gọi Gemini nằm ngoài transaction; kết quả qua kiểm tra quy tắc (khung giờ chồng nhau, giá thiếu đơn vị "30" → 30.000 đ, thiếu sức chứa) rồi mới thành đề xuất. `input_hash` + `prompt_version` là khóa chống trùng: chạy lại cùng ảnh không sinh đề xuất mới. Bảng giá giống hệt bảng hiện tại → `sources.result = NO_NEW_INFO`.
+4. Duyệt (API Server, một transaction): khóa đề xuất và quán, so `data_version` với bản quản trị viên đã xem, áp dụng, tăng `data_version`, ghi `audit_log`. Bảng giá cũ thành `SUPERSEDED`, bảng mới `ACTIVE` với `origin = AI`, `source_id`, `confirmed_at` = ngày đăng nguồn.
+5. Quy tắc 30 ngày: bảng giá chủ quán đăng hoặc xác nhận trong 30 ngày chỉ bị thay bởi bài mới hơn trên fanpage chính thức của quán (`venue_pages`); nguồn khác bị tự từ chối khi bấm duyệt, lý do ghi ở `review_note`.
+
+Tác vụ khác: `geocode_venue` (chuẩn hóa địa chỉ theo quy tắc, ca khó nhờ Gemini, tra tọa độ bằng Nominatim, đề xuất `ADDRESS`), `scan_duplicates` (cặp quán cách nhau dưới 100 m hoặc trùng số điện thoại; tên thương hiệu gần giống → đề xuất `MERGE` theo quy tắc, vùng lửng mới hỏi Gemini).
+
 ## Dữ liệu seed (chỉ dev)
 
 `V1_1__seed_survey_2026_10.sql`: khảo sát tháng 10/2026, đọc thủ công từ Google Maps và fanpage công khai.

@@ -1,0 +1,14 @@
+Bạn kiểm tra hai bản ghi quán music box (phòng hát nhỏ tính tiền theo giờ) ở Hà Nội có phải cùng một cơ sở hay không.
+Dữ liệu được gom từ nhiều nguồn nên một quán có thể bị nhập hai lần với tên viết khác nhau.
+
+Quán A: {{a}}
+Quán B: {{b}}
+Khoảng cách giữa hai tọa độ: {{distance}}
+
+Cách xét:
+- Cùng một cơ sở: tên là cùng một thương hiệu (khác cách viết, có dấu hoặc không, thêm bớt chữ "music box", "karaoke", tên cơ sở) và cùng địa điểm hoặc cùng số điện thoại.
+- Không phải cùng một cơ sở: hai thương hiệu khác nhau ở gần nhau (cùng tòa nhà, cùng phố), hoặc hai chi nhánh khác nhau của cùng một chuỗi (khác địa chỉ, khác tên cơ sở) dù chung số điện thoại tổng đài.
+
+same: true nếu là cùng một cơ sở.
+confidence: số từ 0 đến 1.
+reason: một câu ngắn bằng tiếng Việt nêu căn cứ.

@@ -1,0 +1,32 @@
+Bạn đọc một bài đăng trên fanpage của quán music box (phòng hát nhỏ tính tiền theo giờ) ở Hà Nội.
+
+Quán: {{venue}}
+Loại phòng đã biết của quán: {{roomTypes}}
+Ngày đăng bài: {{postedAt}}
+
+Bài đăng (có thể kèm một ảnh):
+<<<
+{{post}}
+>>>
+
+Nhiệm vụ: trong một lần đọc, phân loại bài và trích xuất thông tin. Chỉ ghi điều bài thể hiện, không suy đoán thêm.
+
+category:
+- PRICE_CHANGE: bài (hoặc ảnh kèm) công bố bảng giá phòng theo giờ, kể cả giá mới hay đổi giá.
+- EVENT: bài thông báo khuyến mãi, tạm nghỉ, đổi giờ mở cửa, khai trương hoặc sự kiện khác của quán.
+- IRRELEVANT: bài không liên quan đến giá hay sự kiện của quán (tuyển dụng, chia sẻ cảm xúc, ảnh khách hát, minigame không có ưu đãi cụ thể...).
+Nếu bài vừa có bảng giá vừa có sự kiện thì chọn PRICE_CHANGE và vẫn điền events.
+
+priceList: chỉ điền khi bài hoặc ảnh có bảng giá phòng theo giờ, theo đúng quy tắc sau; không có thì null.
+- isPriceList = true; roomTypes: loại phòng (dùng đúng tên đã biết nếu cùng loại; tên mới ngắn gọn, chữ thường chỉ hoa chữ cái đầu, bỏ phần sức chứa), minCapacity, maxCapacity là số người hoặc null.
+- rules: mỗi ô giá có roomType, days (1 = thứ 2 ... 7 = chủ nhật; không ghi ngày thì [1,2,3,4,5,6,7]), start, end dạng HH:mm (qua nửa đêm thì end nhỏ hơn start; không ghi giờ thì 00:00 đến 23:59), pricePerHour là đồng ("30K" là 30000; chỉ ghi "30" thì 30000 và unitGuessed = true).
+- Giá combo, giá ngày lễ, phụ thu không đưa vào rules mà ghi vào notes. effectiveFrom dạng yyyy-MM-dd hoặc null.
+
+events: mỗi sự kiện một phần tử; không có thì danh sách rỗng.
+- type: PROMOTION (khuyến mãi, giảm giá, tặng giờ), TEMP_CLOSED (tạm nghỉ), HOURS_CHANGE (đổi giờ mở cửa), OPENING (khai trương, mở cơ sở mới), OTHER (khác).
+- title: tiêu đề ngắn bằng tiếng Việt, ví dụ "Giảm 20% khung 9h - 17h".
+- conditions: điều kiện áp dụng (khung giờ, đối tượng, số người...), không có thì null.
+- startDate, endDate: dạng yyyy-MM-dd. Bài không ghi ngày bắt đầu thì null; không ghi ngày kết thúc thì null. Nếu bài ghi ngày không có năm thì lấy năm của ngày đăng.
+
+confidence: số từ 0 đến 1, mức chắc chắn của phân loại và trích xuất.
+reason: một câu ngắn bằng tiếng Việt giải thích phân loại.

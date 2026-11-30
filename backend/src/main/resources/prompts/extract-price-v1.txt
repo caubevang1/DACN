@@ -1,0 +1,21 @@
+Bạn đọc ảnh bảng giá của một quán music box (phòng hát nhỏ tính tiền theo giờ) ở Hà Nội.
+
+Quán: {{venue}}
+Loại phòng đã biết của quán: {{roomTypes}}
+Ngày đăng ảnh: {{postedAt}}
+
+Nhiệm vụ: chép lại chính xác bảng giá theo giờ trong ảnh. Chỉ ghi điều ảnh thể hiện, không suy đoán thêm.
+
+Quy tắc:
+1. isPriceList = false nếu ảnh không phải bảng giá phòng theo giờ (menu đồ uống, ảnh quảng cáo không có giá phòng, ảnh không liên quan). Khi đó để roomTypes và rules là danh sách rỗng.
+2. roomTypes: mỗi loại phòng (box) có trong ảnh. Nếu ảnh nói về một loại phòng đã biết của quán thì dùng đúng tên đã biết. Tên mới viết ngắn gọn, chữ thường chỉ hoa chữ cái đầu, bỏ phần sức chứa (ví dụ "PHÒNG NHỎ (2 - 4 người)" → name "Phòng nhỏ", minCapacity 2, maxCapacity 4). minCapacity, maxCapacity là số người; ảnh không ghi thì để null.
+3. rules: mỗi ô giá là một phần tử:
+   - roomType: tên loại phòng, phải trùng một tên trong roomTypes.
+   - days: các ngày áp dụng, 1 = thứ 2, 2 = thứ 3, 3 = thứ 4, 4 = thứ 5, 5 = thứ 6, 6 = thứ 7, 7 = chủ nhật. "Thứ 2 - thứ 6" là [1,2,3,4,5]; "cuối tuần" là [6,7]. Ảnh không ghi ngày thì là cả tuần [1,2,3,4,5,6,7].
+   - start, end: giờ dạng HH:mm 24 giờ. Khung qua nửa đêm ghi end nhỏ hơn start, ví dụ start 18:00, end 02:00. "Đến hết ngày" là end 00:00. Ảnh không ghi khung giờ thì dùng start 00:00, end 23:59.
+   - pricePerHour: giá một giờ, đơn vị đồng, số nguyên. "30K", "30k", "30.000đ", "30.000 VNĐ" đều là 30000. Ảnh chỉ ghi số không có đơn vị (ví dụ "30") thì ghi 30000 và unitGuessed = true; còn lại unitGuessed = false.
+   - Giá combo hoặc gói nhiều giờ (ví dụ "3 giờ 100K") không phải giá theo giờ: không đưa vào rules, ghi vào notes.
+   - Giá ngày lễ, phụ thu: không đưa vào rules, ghi vào notes.
+4. effectiveFrom: ngày bắt đầu áp dụng nếu ảnh ghi, dạng yyyy-MM-dd; không có thì null.
+5. confidence: số từ 0 đến 1, mức chắc chắn rằng bảng đã được chép đúng. Ảnh mờ, bị che, chữ khó đọc thì thấp.
+6. notes: ghi chú ngắn bằng tiếng Việt (combo, ngày lễ, phụ thu, điều kiện); không có thì null.

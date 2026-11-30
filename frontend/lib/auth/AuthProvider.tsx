@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, apiRequest } from "@/lib/api/client";
+import { ApiError, apiBlob, apiRequest } from "@/lib/api/client";
 import type { AuthResponse, User } from "@/lib/types/auth";
 
 type Status = "loading" | "authenticated" | "anonymous";
@@ -16,6 +16,8 @@ type AuthContextValue = {
   logout: () => Promise<void>;
   /** Gọi API cần đăng nhập; access token hết hạn thì tự làm mới một lần rồi gọi lại. */
   authRequest: <T>(path: string, options?: Parameters<typeof apiRequest>[1]) => Promise<T>;
+  /** Tải tệp cần đăng nhập (ảnh nguồn) thành Blob. */
+  authBlob: (path: string) => Promise<Blob>;
   setUser: (user: User) => void;
 };
 
@@ -115,9 +117,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [refresh],
   );
 
+  const authBlob = useCallback(
+    async (path: string): Promise<Blob> => {
+      const token = tokenRef.current ?? (await refresh());
+      if (!token) throw new ApiError(401, "UNAUTHENTICATED", "Bạn cần đăng nhập để thực hiện thao tác này");
+      try {
+        return await apiBlob(path, token);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 401) throw e;
+        const renewed = await refresh();
+        if (!renewed) throw e;
+        return apiBlob(path, renewed);
+      }
+    },
+    [refresh],
+  );
+
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, register, logout, authRequest, setUser }),
-    [status, user, login, register, logout, authRequest],
+    () => ({ status, user, login, register, logout, authRequest, authBlob, setUser }),
+    [status, user, login, register, logout, authRequest, authBlob],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

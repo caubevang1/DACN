@@ -39,8 +39,14 @@ export function formatDays(days: number[]): string {
 }
 
 /** "2026-10-12" -> "12/10/2026" */
-export function formatDate(isoDate: string): string {
-  const [y, m, d] = isoDate.slice(0, 10).split("-");
+/**
+ * "2026-12-05" -> "05/12/2026". Mốc thời gian đầy đủ ("2026-12-04T17:00:00Z") được đổi sang ngày theo giờ Hà Nội
+ * trước, không cắt chuỗi: 00:00 ngày 05/12 giờ Hà Nội là 17:00 ngày 04/12 giờ UTC.
+ */
+export function formatDate(iso: string): string {
+  const day =
+    iso.length <= 10 ? iso : new Date(iso).toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // en-CA: yyyy-MM-dd
+  const [y, m, d] = day.split("-");
   return `${d}/${m}/${y}`;
 }
 

@@ -19,6 +19,31 @@ spring:
   threads:
     virtual:
       enabled: true
+  servlet:
+    multipart:
+      max-file-size: 10MB       # ảnh bảng giá, ảnh bài đăng
+      max-request-size: 12MB
+  ai:
+    model:
+      # chỉ dùng mô hình chat (đọc ảnh + chữ); tắt các loại mô hình khác của starter
+      embedding:
+        text: none
+      image: none
+      audio:
+        transcription: none
+        speech: none
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          model: ${GEMINI_MODEL:gemini-3.6-flash}
+          temperature: 0.1      # trích xuất dữ liệu, cần ổn định hơn sáng tạo
 
 musicbox:
   zone: Asia/Ho_Chi_Minh        # múi giờ dùng để tính giờ mở cửa, khung giá, lịch trống
+  storage:
+    endpoint: ${S3_ENDPOINT:http://localhost:8333}
+    access-key: ${S3_ACCESS_KEY:musicbox}
+    secret-key: ${S3_SECRET_KEY:musicbox_dev}
+    bucket: ${S3_BUCKET:musicbox}
+    region: ${S3_REGION:us-east-1}

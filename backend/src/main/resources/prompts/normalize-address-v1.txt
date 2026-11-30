@@ -1,0 +1,11 @@
+Bạn chuẩn hóa địa chỉ của một quán ở Hà Nội để tra tọa độ trên bản đồ.
+
+Quán: {{venue}}
+Địa chỉ gốc: {{address}}
+Phường đã biết: {{ward}}
+
+Yêu cầu:
+- address: viết lại địa chỉ đầy đủ, rõ ràng theo dạng "số nhà, ngõ/ngách (nếu có), tên đường hoặc phố, phường, Hà Nội". Viết đầy đủ chữ viết tắt (Ng. là Ngõ, Ngh. là Ngách, P. là Phường hoặc Phố tùy ngữ cảnh, Đ. là Đường, Q. là Quận, TT là Tập thể, HN là Hà Nội). Bỏ phần mô tả thêm không phải địa chỉ (tầng, "gần ...", "đối diện ...", số điện thoại).
+- Không bịa số nhà, tên đường hay phường không có trong dữ liệu.
+- ward: tên phường (không kèm chữ "Phường") nếu biết, không biết thì null.
+- confidence: số từ 0 đến 1, mức chắc chắn rằng địa chỉ viết lại vẫn đúng nghĩa địa chỉ gốc.

@@ -1,0 +1,137 @@
+package vn.musicbox.llm;
+
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.content.Media;
+import org.springframework.ai.converter.BeanOutputConverter;
+import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+import org.springframework.util.MimeType;
+import org.springframework.util.StringUtils;
+
+import vn.musicbox.job.JobFailedException;
+import vn.musicbox.llm.LlmResults.AddressResult;
+import vn.musicbox.llm.LlmResults.DuplicateVerdict;
+import vn.musicbox.llm.LlmResults.PostResult;
+import vn.musicbox.llm.LlmResults.PriceListResult;
+
+/**
+ * Gọi Gemini qua Spring AI: prompt chữ + ảnh, yêu cầu trả JSON (responseMimeType) theo lược đồ sinh từ record.
+ * Gọi thẳng ChatModel (không qua ChatClient) để chữ trong bài đăng không bị hiểu nhầm là template.
+ */
+@Component
+@Profile("worker")
+public class GeminiLlmGateway implements LlmGateway {
+
+    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+
+    private final ObjectProvider<ChatModel> chatModel;
+    private final String model;
+    private final String apiKey;
+
+    public GeminiLlmGateway(ObjectProvider<ChatModel> chatModel,
+            @Value("${spring.ai.google.genai.chat.model:}") String model,
+            @Value("${spring.ai.google.genai.api-key:}") String apiKey) {
+        this.chatModel = chatModel;
+        this.model = model;
+        this.apiKey = apiKey;
+    }
+
+    @Override
+    public String model() {
+        return model;
+    }
+
+    @Override
+    public PriceListResult readPriceList(ImageInput image, VenueContext venue) {
+        String text = Prompts.render(Prompts.EXTRACT_PRICE, Map.of(
+                "venue", describe(venue),
+                "roomTypes", roomTypes(venue),
+                "postedAt", venue.postedAt() == null ? "không rõ" : venue.postedAt().format(DATE)));
+        return call(text, image, PriceListResult.class);
+    }
+
+    @Override
+    public PostResult readPost(String post, ImageInput image, VenueContext venue) {
+        String text = Prompts.render(Prompts.READ_POST, Map.of(
+                "venue", describe(venue),
+                "roomTypes", roomTypes(venue),
+                "postedAt", venue.postedAt() == null ? "không rõ" : venue.postedAt().format(DATE),
+                "post", post == null ? "" : post));
+        return call(text, image, PostResult.class);
+    }
+
+    @Override
+    public DuplicateVerdict judgeDuplicate(VenueBrief a, VenueBrief b, double distanceMeters) {
+        String text = Prompts.render(Prompts.JUDGE_DUPLICATE, Map.of(
+                "a", brief(a),
+                "b", brief(b),
+                "distance", distanceMeters < 0 ? "không rõ (một trong hai quán chưa có tọa độ)"
+                        : Math.round(distanceMeters) + " m"));
+        return call(text, null, DuplicateVerdict.class);
+    }
+
+    @Override
+    public AddressResult normalizeAddress(String venueName, String rawAddress, String ward) {
+        String text = Prompts.render(Prompts.NORMALIZE_ADDRESS, Map.of(
+                "venue", venueName,
+                "address", rawAddress,
+                "ward", StringUtils.hasText(ward) ? ward : "không rõ"));
+        return call(text, null, AddressResult.class);
+    }
+
+    private <T> T call(String text, ImageInput image, Class<T> type) {
+        if (!StringUtils.hasText(apiKey)) {
+            throw JobFailedException.permanent("Chưa cấu hình GEMINI_API_KEY cho worker");
+        }
+        ChatModel chat = chatModel.getIfAvailable();
+        if (chat == null) {
+            throw JobFailedException.permanent("Chưa bật mô hình chat (spring.ai.model.chat)");
+        }
+        BeanOutputConverter<T> converter = new BeanOutputConverter<>(type);
+        List<Media> media = new ArrayList<>();
+        if (image != null) {
+            media.add(Media.builder().mimeType(MimeType.valueOf(image.mimeType())).data(image.bytes()).build());
+        }
+        UserMessage message = UserMessage.builder().text(text + "\n\n" + converter.getFormat()).media(media).build();
+        GoogleGenAiChatOptions options = GoogleGenAiChatOptions.builder()
+                .responseMimeType("application/json")
+                .build();
+        ChatResponse response = chat.call(new Prompt(message, options));
+        String out = response.getResult() == null ? null : response.getResult().getOutput().getText();
+        if (!StringUtils.hasText(out)) {
+            throw JobFailedException.retryable("Mô hình không trả nội dung", null);
+        }
+        try {
+            return converter.convert(out);
+        } catch (RuntimeException e) {
+            throw JobFailedException.retryable("Mô hình trả JSON không đúng lược đồ: " + e.getMessage(), e);
+        }
+    }
+
+    private static String describe(VenueContext v) {
+        return v.address() == null ? v.name() : v.name() + " (" + v.address() + ")";
+    }
+
+    private static String roomTypes(VenueContext v) {
+        return v.roomTypes().isEmpty() ? "chưa có dữ liệu" : String.join("; ", v.roomTypes());
+    }
+
+    private static String brief(VenueBrief v) {
+        return "tên: " + v.name()
+                + "; địa chỉ: " + (v.address() == null ? "không rõ" : v.address())
+                + "; phường: " + (v.ward() == null ? "không rõ" : v.ward())
+                + "; điện thoại: " + (v.phone() == null ? "không rõ" : v.phone())
+                + "; chuỗi: " + (v.chain() == null ? "không thuộc chuỗi" : v.chain());
+    }
+}

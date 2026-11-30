@@ -31,4 +31,11 @@ public class TestcontainersConfiguration {
     MutableClock mutableClock() {
         return new MutableClock();
     }
+
+    /** Thay kho S3 bằng bản trong bộ nhớ. */
+    @Bean
+    @Primary
+    InMemoryFileStorage inMemoryFileStorage() {
+        return new InMemoryFileStorage();
+    }
 }

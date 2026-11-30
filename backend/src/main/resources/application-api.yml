@@ -3,6 +3,9 @@ server:
   port: ${API_PORT:8080}
 
 spring:
+  ai:
+    model:
+      chat: none                # API Server không gọi mô hình AI, chỉ worker gọi
   datasource:
     username: musicbox_api
     password: ${MUSICBOX_API_PASSWORD:api_dev}

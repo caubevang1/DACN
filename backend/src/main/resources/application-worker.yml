@@ -3,9 +3,19 @@
 spring:
   main:
     web-application-type: none
-    keep-alive: true            # giữ tiến trình chạy khi chưa có vòng lặp tác vụ
+    keep-alive: true            # giữ tiến trình chạy giữa các lần chờ tác vụ
   datasource:
     username: musicbox_worker
     password: ${MUSICBOX_WORKER_PASSWORD:worker_dev}
   flyway:
     enabled: false              # chỉ API Server chạy migration
+
+musicbox:
+  worker:
+    enabled: true
+    concurrency: 2              # số tác vụ xử lý song song
+    poll-interval: 15s          # vòng quét dự phòng khi lỡ thông báo LISTEN
+  geocoding:
+    base-url: https://nominatim.openstreetmap.org
+    # Nominatim yêu cầu User-Agent nhận diện được ứng dụng; nên thêm liên hệ của người vận hành
+    user-agent: ${NOMINATIM_USER_AGENT:musicbox-hanoi/0.1}

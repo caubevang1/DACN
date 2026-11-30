@@ -1,0 +1,60 @@
+package vn.musicbox.review.controller;
+
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import vn.musicbox.review.dto.ProposalDtos.ApproveRequest;
+import vn.musicbox.review.dto.ProposalDtos.ProposalDetail;
+import vn.musicbox.review.dto.ProposalDtos.ProposalPage;
+import vn.musicbox.review.dto.ProposalDtos.RejectRequest;
+import vn.musicbox.review.dto.ProposalDtos.ReviewResult;
+import vn.musicbox.review.service.ProposalService;
+import vn.musicbox.shared.security.CurrentUser;
+
+/** Quản trị viên duyệt, sửa rồi duyệt, hoặc từ chối đề xuất từ pipeline AI. */
+@RestController
+@PreAuthorize("hasRole('ADMIN')")
+@Validated
+public class AdminProposalController {
+
+    private final ProposalService proposals;
+
+    public AdminProposalController(ProposalService proposals) {
+        this.proposals = proposals;
+    }
+
+    /** Mặc định: đề xuất chờ duyệt, độ tin cậy cao trước. {@code status=ALL} để xem cả đã xử lý. */
+    @GetMapping("/api/admin/proposals")
+    public ProposalPage list(
+            @RequestParam(defaultValue = "PENDING") @Pattern(regexp = "PENDING|AWAITING_OWNER|APPROVED|REJECTED|ALL") String status,
+            @RequestParam(required = false) @Pattern(regexp = "PRICE_LIST|EVENT|ADDRESS|MERGE") String type,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int size) {
+        return proposals.list("ALL".equals(status) ? null : status, type, page, size);
+    }
+
+    @GetMapping("/api/admin/proposals/{id}")
+    public ProposalDetail detail(@PathVariable long id) {
+        return proposals.detail(id);
+    }
+
+    @PostMapping("/api/admin/proposals/{id}/approve")
+    public ReviewResult approve(@PathVariable long id, @Valid @RequestBody ApproveRequest req) {
+        return proposals.approve(CurrentUser.id(), id, req);
+    }
+
+    @PostMapping("/api/admin/proposals/{id}/reject")
+    public ReviewResult reject(@PathVariable long id, @Valid @RequestBody RejectRequest req) {
+        return proposals.reject(CurrentUser.id(), id, req.note());
+    }
+}
