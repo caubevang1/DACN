@@ -17,8 +17,8 @@ import vn.musicbox.venue.dto.VenueDtos.VenueSummary;
 import vn.musicbox.venue.dto.VenueDtos.WardCount;
 
 /**
- * Tìm quán đang hoạt động theo tên, vị trí, phường, số người, khoảng giá, khung giờ.
- * Câu SQL ghép từ các đoạn cố định trong lớp này; giá trị người dùng nhập luôn đi qua tham số đặt tên.
+ * Searches active venues by name, location, ward, group size, price range and time window.
+ * SQL is assembled from fixed fragments in this class; user input always goes through named parameters.
  */
 @Repository
 public class VenueSearchRepository {
@@ -31,7 +31,7 @@ public class VenueSearchRepository {
         this.jdbc = jdbc;
     }
 
-    /** Điều kiện tìm đã chuẩn hóa. Trường null là không lọc theo trường đó. */
+    /** Normalized search criteria; null fields are not filtered. */
     public record Criteria(
             String q,
             Double lat,
@@ -63,7 +63,7 @@ public class VenueSearchRepository {
         params.put("now", now);
         params.put("today", now.toLocalDate());
 
-        // điều kiện trên từng khung giá: số người, khung giờ
+        // per price rule: group size, time window
         StringBuilder ruleCond = new StringBuilder();
         if (c.people() != null) {
             ruleCond.append(" AND rt.max_capacity >= :people");
@@ -201,7 +201,7 @@ public class VenueSearchRepository {
                 rs.getBoolean("has_event"));
     }
 
-    /** Ký tự đại diện của LIKE trong từ khóa được hiểu theo nghĩa đen. */
+    /** LIKE wildcards in the keyword are matched literally. */
     private static String escapeLike(String s) {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }

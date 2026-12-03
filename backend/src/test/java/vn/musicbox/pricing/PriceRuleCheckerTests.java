@@ -27,7 +27,7 @@ class PriceRuleCheckerTests {
                 rule("Couple Box", List.of(5, 6, 7), "9h", "18h", 40000),
                 rule("Couple Box", List.of(5, 6, 7), "18:00", "02:00", 60000)));
         assertThat(c.problems()).isEmpty();
-        // tên và sức chứa lấy theo dữ liệu đã có của quán; giờ chuẩn hóa về HH:mm
+        // names and capacities come from the venue's data; times normalized to HH:mm
         assertThat(c.draft().roomTypes()).containsExactly(new RoomTypeDraft("Couple box", 1, 2));
         assertThat(c.draft().rules()).extracting(RuleDraft::start).contains("09:00");
     }

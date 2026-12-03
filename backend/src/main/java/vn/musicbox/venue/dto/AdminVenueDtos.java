@@ -9,13 +9,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-/** Dữ liệu của trang quản trị quán. */
+/** Venue admin page types. */
 public final class AdminVenueDtos {
 
     private AdminVenueDtos() {
     }
 
-    /** Khung tọa độ bao Hà Nội (sau mở rộng 2008), dùng để chặn nhập nhầm kinh độ/vĩ độ. */
+    /** Bounding box of Hanoi (post-2008), catches swapped lat/lng. */
     public static final double LAT_MIN = 20.5;
     public static final double LAT_MAX = 21.4;
     public static final double LNG_MIN = 105.2;
@@ -31,10 +31,7 @@ public final class AdminVenueDtos {
     public record ChainOption(String slug, String name) {
     }
 
-    /**
-     * Form tạo/sửa quán; cũng dùng để kiểm tra từng dòng CSV.
-     * {@code dataVersion} bắt buộc khi sửa: lệch với cơ sở dữ liệu nghĩa là người khác vừa sửa.
-     */
+    /** Create/edit form, also used to validate CSV rows. {@code dataVersion} is required on edit: a mismatch means someone else saved first. */
     public record VenueForm(
             @NotBlank(message = "Vui lòng nhập tên quán")
             @Size(max = 200, message = "Tên quán tối đa 200 ký tự")

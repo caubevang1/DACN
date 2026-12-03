@@ -11,10 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/**
- * Ghi nhật ký thay đổi của quản trị viên, chủ quán và các thao tác bảo mật tài khoản.
- * Ghi trong cùng giao dịch với thay đổi (MANDATORY): thay đổi bị hủy thì nhật ký cũng bị hủy.
- */
+/** Audit log of admin, owner and account-security actions. Written in the same transaction (MANDATORY): rolled back together. */
 @Service
 public class AuditService {
 

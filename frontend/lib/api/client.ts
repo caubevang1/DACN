@@ -1,16 +1,13 @@
-/**
- * Gọi API Server qua đường dẫn /api (Next.js chuyển tiếp sang backend).
- * Lỗi trả về dạng ProblemDetail: { status, detail, code, errors? }.
- */
+/** Calls the API server through /api (proxied by Next.js). Errors are ProblemDetail: { status, detail, code, errors? }. */
 
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
-    /** Lỗi theo từng trường khi dữ liệu không hợp lệ */
+    /** Per-field validation errors */
     readonly fieldErrors: Record<string, string> = {},
-    /** Nội dung phản hồi lỗi gốc, ví dụ báo cáo nhập CSV */
+    /** Raw error body, e.g. the CSV import report */
     readonly body?: unknown,
   ) {
     super(message);
@@ -27,7 +24,7 @@ type RequestOptions = {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
-  // FormData (tải tệp): để trình duyệt tự đặt Content-Type multipart kèm boundary
+  // FormData uploads: let the browser set the multipart Content-Type with its boundary
   const isForm = options.body instanceof FormData;
   if (options.body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   if (options.accessToken) headers.Authorization = `Bearer ${options.accessToken}`;
@@ -64,7 +61,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   return data as T;
 }
 
-/** Tải tệp nhị phân (ảnh) từ API cần đăng nhập. */
+/** Downloads a binary file (image) from an authenticated API. */
 export async function apiBlob(path: string, accessToken: string): Promise<Blob> {
   let res: Response;
   try {

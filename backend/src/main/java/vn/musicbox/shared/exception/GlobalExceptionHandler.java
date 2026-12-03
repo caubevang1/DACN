@@ -21,11 +21,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
-/**
- * Mọi lỗi trả về cùng một dạng JSON (ProblemDetail, RFC 9457):
- * {@code {"status", "title", "detail", "code", "errors"?}}.
- * Lỗi của Spring Security cũng được chuyển về đây (xem SecurityConfig).
- */
+/** Every error has one JSON shape (ProblemDetail, RFC 9457): {@code {"status", "title", "detail", "code", "errors"?}}. Spring Security errors are routed here too. */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
@@ -48,7 +44,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Bạn không có quyền thực hiện thao tác này");
     }
 
-    /** Tham số query/path sai ràng buộc (@Min, @Pattern... trên controller có @Validated). */
+    /** Constraint violations on query/path parameters (@Min, @Pattern... on @Validated controllers). */
     @ExceptionHandler(ConstraintViolationException.class)
     ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException e) {
         Map<String, String> errors = new LinkedHashMap<>();
@@ -63,11 +59,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<ProblemDetail> handleUnexpected(Exception e) {
-        log.error("Lỗi không mong đợi", e);
+        log.error("Unexpected error", e);
         return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Đã có lỗi xảy ra, vui lòng thử lại sau");
     }
 
-    /** Lỗi kiểm tra dữ liệu đầu vào: trả thêm {@code errors} theo từng trường. */
+    /** Request body validation errors, with per-field {@code errors}. */
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {

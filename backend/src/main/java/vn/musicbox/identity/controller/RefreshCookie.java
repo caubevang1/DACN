@@ -9,10 +9,7 @@ import org.springframework.stereotype.Component;
 
 import vn.musicbox.shared.config.AuthProperties;
 
-/**
- * Cookie chứa refresh token: HttpOnly (JavaScript không đọc được), SameSite=Strict (chống CSRF),
- * chỉ gửi kèm các yêu cầu tới /api/auth.
- */
+/** Refresh-token cookie: HttpOnly, SameSite=Strict, sent only to /api/auth. */
 @Component
 @Profile("api")
 public class RefreshCookie {

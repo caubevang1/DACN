@@ -21,7 +21,7 @@ import vn.musicbox.review.dto.ProposalDtos.ReviewResult;
 import vn.musicbox.review.service.ProposalService;
 import vn.musicbox.shared.security.CurrentUser;
 
-/** Quản trị viên duyệt, sửa rồi duyệt, hoặc từ chối đề xuất từ pipeline AI. */
+/** Admin review of AI proposals: approve, edit then approve, or reject. */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
 @Validated
@@ -33,7 +33,7 @@ public class AdminProposalController {
         this.proposals = proposals;
     }
 
-    /** Mặc định: đề xuất chờ duyệt, độ tin cậy cao trước. {@code status=ALL} để xem cả đã xử lý. */
+    /** Defaults to pending, highest confidence first; {@code status=ALL} includes reviewed ones. */
     @GetMapping("/api/admin/proposals")
     public ProposalPage list(
             @RequestParam(defaultValue = "PENDING") @Pattern(regexp = "PENDING|AWAITING_OWNER|APPROVED|REJECTED|ALL") String status,

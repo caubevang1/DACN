@@ -12,10 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import vn.musicbox.ApiIntegrationTest;
 
-/**
- * Yêu cầu phi chức năng: truy vấn tra cứu và tìm gần trả về dưới 500 ms trên dữ liệu seed.
- * Đo cả vòng HTTP (MockMvc) sau một lần làm nóng; lấy lần chậm nhất trong 5 lần.
- */
+/** Non-functional requirement: search and nearby queries under 500 ms on seed data. Full HTTP round trip (MockMvc) after a warm-up; slowest of 5 runs. */
 @ApiIntegrationTest
 class SearchPerformanceTests {
 
@@ -36,7 +33,7 @@ class SearchPerformanceTests {
     @Test
     void mainSearchQueriesAnswerWithin500ms() throws Exception {
         for (String q : QUERIES) {
-            mvc.perform(get(q)).andExpect(status().isOk());        // làm nóng
+            mvc.perform(get(q)).andExpect(status().isOk());        // warm-up
             long worst = 0;
             for (int i = 0; i < 5; i++) {
                 long start = System.nanoTime();

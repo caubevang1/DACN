@@ -17,7 +17,7 @@ import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
-/** Kho tệp qua AWS S3 SDK; đổi nhà cung cấp chỉ cần đổi S3_ENDPOINT. Bucket được tạo khi ghi tệp đầu tiên. */
+/** File store over the AWS S3 SDK; switch providers by changing S3_ENDPOINT. The bucket is created on first write. */
 @Component
 @EnableConfigurationProperties(StorageProperties.class)
 public class S3FileStorage implements FileStorage {
@@ -33,7 +33,7 @@ public class S3FileStorage implements FileStorage {
                 .region(Region.of(props.region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(props.accessKey(), props.secretKey())))
-                .forcePathStyle(true)               // SeaweedFS, MinIO dùng đường dẫn /bucket/key
+                .forcePathStyle(true)               // SeaweedFS and MinIO use path-style /bucket/key
                 .httpClient(UrlConnectionHttpClient.create())
                 .build();
     }

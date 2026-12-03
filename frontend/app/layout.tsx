@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
+import RegisterServiceWorker from "@/components/layout/RegisterServiceWorker";
 import SiteHeader from "@/components/layout/SiteHeader";
 import { AuthProvider } from "@/lib/auth/AuthProvider";
 import "./globals.css";
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <SiteHeader />
           {children}
         </AuthProvider>
+        <RegisterServiceWorker />
       </body>
     </html>
   );

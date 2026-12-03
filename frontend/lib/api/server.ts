@@ -1,10 +1,7 @@
 import { cacheLife, cacheTag } from "next/cache";
 import type { ChainDetail, MergedVenue, VenueDetail } from "@/lib/types/venue";
 
-/**
- * Dùng trong Server Component: gọi thẳng API Server (không qua rewrite /api của Next.js).
- * Hàm có cache chỉ trả dữ liệu hoặc null (404); nơi gọi quyết định notFound()/redirect.
- */
+/** For Server Components: calls the API server directly (not via the /api rewrite). Cached functions return data or null (404); callers decide notFound()/redirect. */
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:8080";
 
 async function getJsonOrNull<T>(path: string): Promise<T | null> {
@@ -14,7 +11,7 @@ async function getJsonOrNull<T>(path: string): Promise<T | null> {
   return (await res.json()) as T;
 }
 
-/** Chi tiết quán; dữ liệu quán ít đổi nên giữ cache vài phút, gắn tag để làm mới khi quán được cập nhật. */
+/** Venue detail, cached for a few minutes and tagged for revalidation on update. */
 export async function getVenue(slug: string): Promise<VenueDetail | MergedVenue | null> {
   "use cache";
   cacheLife("minutes");

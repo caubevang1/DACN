@@ -1,8 +1,8 @@
-# Máy phát triển: nạp thêm dữ liệu seed ở database/seed (đường dẫn tính từ thư mục backend).
+# Dev machine: also load seed data from database/seed (path relative to backend/).
 spring:
   flyway:
     locations: classpath:db/migration,filesystem:../database/seed
 
 musicbox:
   auth:
-    cookie-secure: false        # máy phát triển chạy http://localhost
+    cookie-secure: false        # dev runs on http://localhost

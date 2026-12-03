@@ -9,7 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Phiên đăng nhập trên một thiết bị. Chỉ lưu mã băm SHA-256 của refresh token, không lưu token gốc. */
+/** A login session on one device. Stores only the SHA-256 hash of the refresh token. */
 @Entity
 @Table(name = "refresh_tokens")
 public class RefreshToken {

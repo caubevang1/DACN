@@ -6,27 +6,25 @@ import { use, useEffect, useState } from "react";
 import { Confidence } from "@/components/admin/ProposalQueue";
 import LazyCompareMap from "@/components/admin/LazyCompareMap";
 import PriceDraftEditor from "@/components/admin/PriceDraftEditor";
+import { EventView, SourcePanel } from "@/components/admin/SourceViews";
 import { FormMessage } from "@/components/auth/FormField";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import {
   type AddressDraft,
   type CurrentEvent,
-  EVENT_TYPE_LABEL,
   type EventDraft,
-  formatDate,
   formatDateTime,
   type MergeDraft,
   type PriceDraft,
   PROPOSAL_TYPE_LABEL,
   type ProposalDetail,
-  type SourceBrief,
   type VenueBrief,
 } from "@/lib/types/pipeline";
 
 type Loaded = { id: string; detail?: ProposalDetail; error?: string };
 
-/** Trang duyệt một đề xuất: nguồn gốc bên trái, nội dung đề xuất (sửa được) và dữ liệu hiện tại bên phải. */
+/** Review page: source on the left, editable proposal and current data on the right. */
 export default function ProposalReview({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { authRequest } = useAuth();
@@ -47,7 +45,7 @@ export default function ProposalReview({ params }: { params: Promise<{ id: strin
   if (!loaded.detail) return <p role="alert" className="text-sm text-red-600">{loaded.error}</p>;
   const d = loaded.detail;
   return (
-    // key: sau khi duyệt/từ chối hoặc dữ liệu quán đổi thì dựng lại phần sửa
+    // key: rebuild the editor after review or when the venue data changes
     <ReviewBody key={`${d.id}-${d.status}-${d.venue.dataVersion}`} detail={d} onReload={() => setReload((r) => r + 1)} />
   );
 }
@@ -82,7 +80,7 @@ function ReviewBody({ detail: d, onReload }: { detail: ProposalDetail; onReload:
       if (!(e instanceof ApiError)) return setError({ text: "Duyệt thất bại, vui lòng thử lại" });
       const problems = (e.body as { problems?: string[] } | undefined)?.problems;
       setError({ text: e.message, problems });
-      // tự từ chối theo quy tắc 30 ngày, hoặc dữ liệu đã đổi: tải lại để thấy trạng thái mới
+      // auto-rejected by the 30-day rule, or data changed: reload to show the new state
       if (["PROPOSAL_AUTO_REJECTED", "PROPOSAL_ALREADY_REVIEWED", "VENUE_VERSION_CONFLICT"].includes(e.code)) onReload();
     }
   }
@@ -154,7 +152,7 @@ function ReviewBody({ detail: d, onReload }: { detail: ProposalDetail; onReload:
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <SourcePanel source={d.source} />
+        <SourcePanel source={d.source} filePath={d.source ? `/admin/sources/${d.source.id}/file` : null} />
         <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
           {d.type === "PRICE_LIST" && (
             <PriceDraftEditor draft={content as PriceDraft} current={(d.current as PriceDraft | null) ?? null} editable={open && !pending} onChange={change} />
@@ -226,126 +224,6 @@ function ReviewBody({ detail: d, onReload }: { detail: ProposalDetail; onReload:
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function SourcePanel({ source }: { source: SourceBrief | null }) {
-  const { authBlob } = useAuth();
-  const [image, setImage] = useState<{ id: number; url?: string; error?: boolean } | null>(null);
-
-  useEffect(() => {
-    if (!source?.hasFile) return;
-    let url: string | undefined;
-    let cancelled = false;
-    authBlob(`/admin/sources/${source.id}/file`)
-      .then((blob) => {
-        url = URL.createObjectURL(blob);
-        if (cancelled) URL.revokeObjectURL(url);
-        else setImage({ id: source.id, url });
-      })
-      .catch(() => !cancelled && setImage({ id: source.id, error: true }));
-    return () => {
-      cancelled = true;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [authBlob, source?.hasFile, source?.id]);
-
-  if (!source) {
-    return (
-      <section className="rounded-xl border border-dashed border-zinc-300 p-4 text-sm text-zinc-500 dark:border-zinc-700">
-        Đề xuất do hệ thống tự tạo (không có ảnh hay bài gốc).
-      </section>
-    );
-  }
-  const shown = image?.id === source.id ? image : null;
-  return (
-    <section className="flex flex-col gap-3">
-      <div className="text-sm">
-        <span className="font-semibold">{source.kind === "IMAGE" ? "Ảnh bảng giá" : "Bài đăng"}</span>
-        {source.officialFanpage && (
-          <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-800 dark:bg-blue-950 dark:text-blue-300">fanpage chính thức</span>
-        )}
-        <div className="text-zinc-500">
-          Đăng {source.postedAt ? formatDate(source.postedAt) : "không rõ ngày"} · thu thập {formatDateTime(source.collectedAt)}
-        </div>
-        {source.url && (
-          <a href={source.url} target="_blank" rel="noopener noreferrer nofollow" className="break-all underline">
-            {source.url}
-          </a>
-        )}
-      </div>
-      {source.contentText && (
-        <blockquote className="max-h-80 overflow-auto rounded-lg border-l-4 border-zinc-300 bg-zinc-50 p-3 text-sm whitespace-pre-wrap dark:border-zinc-700 dark:bg-zinc-900">
-          {source.contentText}
-        </blockquote>
-      )}
-      {source.hasFile &&
-        (shown?.url ? (
-          <a href={shown.url} target="_blank" rel="noopener noreferrer" title="Mở ảnh cỡ gốc">
-            {/* ảnh tải qua token nên dùng blob URL, không qua bộ tối ưu ảnh của Next */}
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={shown.url} alt="Ảnh nguồn" className="w-full rounded-lg border border-zinc-200 dark:border-zinc-800" />
-          </a>
-        ) : shown?.error ? (
-          <p className="text-sm text-red-600">Không tải được ảnh nguồn.</p>
-        ) : (
-          <div className="aspect-[3/4] w-full animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-900" aria-label="Đang tải ảnh" />
-        ))}
-    </section>
-  );
-}
-
-const field = "rounded border border-zinc-300 bg-transparent px-2 py-1 text-sm disabled:border-transparent dark:border-zinc-700";
-
-function EventView({ draft, current, editable, onChange }: { draft: EventDraft; current: CurrentEvent[]; editable: boolean; onChange: (d: EventDraft) => void }) {
-  const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
-  return (
-    <div className="flex flex-col gap-3 text-sm">
-      {draft.reason && <p className="text-zinc-500">Lý do mô hình: {draft.reason}</p>}
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold">Loại</span>
-        <select className={`${field} w-48`} value={draft.type} disabled={!editable} onChange={(e) => set({ type: e.target.value })}>
-          {Object.entries(EVENT_TYPE_LABEL).map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold">Tiêu đề</span>
-        <input className={field} value={draft.title} maxLength={200} disabled={!editable} onChange={(e) => set({ title: e.target.value })} />
-      </label>
-      <label className="flex flex-col gap-1">
-        <span className="font-semibold">Điều kiện</span>
-        <textarea className={field} rows={2} value={draft.conditions ?? ""} disabled={!editable} onChange={(e) => set({ conditions: e.target.value || null })} />
-      </label>
-      <div className="flex flex-wrap gap-4">
-        <label className="flex flex-col gap-1">
-          <span className="font-semibold">Từ ngày</span>
-          <input type="date" className={field} value={draft.startDate} disabled={!editable} onChange={(e) => set({ startDate: e.target.value })} />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="font-semibold">Đến ngày</span>
-          <input type="date" className={field} value={draft.endDate} disabled={!editable} onChange={(e) => set({ endDate: e.target.value, endGuessed: false })} />
-        </label>
-      </div>
-      {draft.endGuessed && <p className="text-xs text-amber-700">Bài không ghi ngày kết thúc: hệ thống tạm đặt 30 ngày, trang quán sẽ ghi “dự kiến”.</p>}
-      <div>
-        <p className="font-semibold">Sự kiện đang hiển thị ở quán</p>
-        {current.length === 0 ? (
-          <p className="text-zinc-500">Chưa có.</p>
-        ) : (
-          <ul className="list-inside list-disc text-zinc-600 dark:text-zinc-400">
-            {current.map((e) => (
-              <li key={e.id}>
-                {EVENT_TYPE_LABEL[e.type] ?? e.type}: {e.title} ({formatDate(e.startDate)} – {formatDate(e.endDate)})
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
     </div>
   );
 }

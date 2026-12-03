@@ -14,7 +14,7 @@ export default function LoginForm() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // đã đăng nhập sẵn (phiên còn hạn) thì không cần ở trang này
+  // already signed in (session still valid): leave this page
   useEffect(() => {
     if (status === "authenticated" && !pending) router.replace(nextPathFromLocation());
   }, [status, pending, router]);

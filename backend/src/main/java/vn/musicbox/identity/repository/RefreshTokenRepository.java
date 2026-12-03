@@ -14,11 +14,11 @@ import vn.musicbox.identity.entity.RefreshToken;
 
 public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long> {
 
-    /** Khóa dòng khi làm mới token để hai yêu cầu cùng lúc không cùng đổi được một token. */
+    /** Row lock on refresh so two concurrent requests cannot rotate the same token. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<RefreshToken> findByTokenHash(String tokenHash);
 
-    /** Token bị thu hồi do xoay vòng: có token thay thế cấp ngay sau thời điểm thu hồi (khác với đăng xuất). */
+    /** Revoked by rotation (a replacement was issued right after), as opposed to logout. */
     @Query("""
             SELECT count(t) > 0 FROM RefreshToken t
             WHERE t.userId = :userId AND t.id > :id

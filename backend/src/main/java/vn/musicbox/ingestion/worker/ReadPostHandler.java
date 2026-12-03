@@ -31,16 +31,15 @@ import vn.musicbox.pricing.repository.PriceReadRepository;
 import vn.musicbox.venue.service.Slugs;
 
 /**
- * Đọc bài đăng: phân loại (đổi giá, sự kiện, không liên quan) và trích xuất trong một lần gọi mô hình.
- * Sự kiện không ghi ngày bắt đầu lấy ngày đăng; không ghi ngày kết thúc thì tạm cho 30 ngày và đánh dấu suy đoán.
- * Payload: {@code {"sourceId": ...}}.
+ * Reads a post: classify (price change, event, irrelevant) and extract in one model call.
+ * Missing start date = posted date; missing end date = 30 days, flagged as guessed. Payload: {@code {"sourceId": ...}}.
  */
 @Component
 @Profile("worker")
 public class ReadPostHandler implements JobHandler {
 
     public static final Set<String> EVENT_TYPES = Set.of("PROMOTION", "TEMP_CLOSED", "HOURS_CHANGE", "OPENING", "OTHER");
-    /** Sự kiện không ghi ngày kết thúc: hiển thị tạm trong khoảng này. */
+    /** Display window for events without an end date. */
     public static final int GUESSED_EVENT_DAYS = 30;
 
     private final PipelineRepository repo;
@@ -48,12 +47,14 @@ public class ReadPostHandler implements JobHandler {
     private final SourceFiles files;
     private final LlmGateway llm;
     private final PriceProposals prices;
+    private final OwnerSubmissions owner;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public ReadPostHandler(PipelineRepository repo, PriceReadRepository priceRepo, SourceFiles files,
-            LlmGateway llm, PriceProposals prices, TransactionTemplate tx, Clock clock) {
+            LlmGateway llm, PriceProposals prices, OwnerSubmissions owner, TransactionTemplate tx, Clock clock) {
         this.repo = repo;
+        this.owner = owner;
         this.priceRepo = priceRepo;
         this.files = files;
         this.llm = llm;
@@ -67,7 +68,7 @@ public class ReadPostHandler implements JobHandler {
         return JobTypes.READ_POST;
     }
 
-    /** Nội dung đề xuất EVENT. */
+    /** EVENT proposal content. */
     public record EventContent(String type, String title, String conditions, LocalDate startDate, LocalDate endDate,
             boolean endGuessed, String category, String reason) {
     }
@@ -111,7 +112,7 @@ public class ReadPostHandler implements JobHandler {
             for (EventItem item : result.events()) {
                 EventContent event = normalize(item, posted, result);
                 if (event == null || event.endDate().isBefore(today)) {
-                    continue;   // thiếu tiêu đề hoặc đã kết thúc: không có gì để hiển thị
+                    continue;   // no title or already ended: nothing to show
                 }
                 if (repo.eventKnown(venue.id(), event.type(), event.title(), event.startDate())) {
                     known++;
@@ -129,10 +130,7 @@ public class ReadPostHandler implements JobHandler {
         }
 
         String outcome = !proposals.isEmpty() ? "CHANGED" : known > 0 ? "NO_NEW_INFO" : "IRRELEVANT";
-        tx.executeWithoutResult(s -> {
-            proposals.forEach(repo::insertProposal);
-            repo.setSourceResult(source.id(), outcome);
-        });
+        tx.executeWithoutResult(s -> owner.save(source, venue, proposals, outcome));
     }
 
     static EventContent normalize(EventItem item, LocalDate posted, PostResult result) {

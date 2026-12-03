@@ -16,7 +16,7 @@ class AddressAndPageRulesTests {
     void abbreviationsPostalCodeAndCountryAreNormalized() {
         assertThat(AddressNormalizer.normalize("12 Ng. 34 Trần Thái Tông,  P. Dịch Vọng, Q. Cầu Giấy, TP. Hà Nội 100000, Việt Nam"))
                 .isEqualTo("12 Ngõ 34 Trần Thái Tông, Phường Dịch Vọng, Quận Cầu Giấy, Hà Nội");
-        // "P." ở đoạn đầu là phố (cách Google Maps viết địa chỉ Hà Nội)
+        // "P." in the first segment is a street (how Google Maps writes Hanoi addresses)
         assertThat(AddressNormalizer.normalize("2 Ng. 82 P. Dịch Vọng Hậu, Cầu Giấy, Hà Nội 10000, Việt Nam"))
                 .isEqualTo("2 Ngõ 82 Phố Dịch Vọng Hậu, Cầu Giấy, Hà Nội");
         assertThat(AddressNormalizer.normalize("5 Ngh. 2/10 Đ. Láng, Đống Đa, HN"))

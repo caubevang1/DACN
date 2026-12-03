@@ -9,7 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
-/** Tài khoản người dùng. Chủ quán là người dùng sở hữu ít nhất một quán (venues.owner_id). */
+/** User account. An owner is a user who owns at least one venue (venues.owner_id). */
 @Entity
 @Table(name = "users")
 public class User {

@@ -14,19 +14,16 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<User>;
   register: (input: RegisterInput) => Promise<User>;
   logout: () => Promise<void>;
-  /** Gọi API cần đăng nhập; access token hết hạn thì tự làm mới một lần rồi gọi lại. */
+  /** Authenticated API call; refreshes an expired access token once and retries. */
   authRequest: <T>(path: string, options?: Parameters<typeof apiRequest>[1]) => Promise<T>;
-  /** Tải tệp cần đăng nhập (ảnh nguồn) thành Blob. */
+  /** Downloads an authenticated file (source image) as a Blob. */
   authBlob: (path: string) => Promise<Blob>;
   setUser: (user: User) => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-/**
- * Giữ access token trong bộ nhớ (không lưu localStorage).
- * Refresh token nằm trong cookie HttpOnly, nên tải lại trang chỉ cần gọi /auth/refresh để khôi phục phiên.
- */
+/** Keeps the access token in memory only (no localStorage). The refresh token is an HttpOnly cookie, so a reload restores the session via /auth/refresh. */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<Status>("loading");
   const [user, setUser] = useState<User | null>(null);
@@ -46,20 +43,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus("anonymous");
   }, []);
 
-  /** Làm mới access token; nhiều lời gọi cùng lúc dùng chung một yêu cầu. */
+  /** Refreshes the access token; concurrent callers share one request. */
   const refresh = useCallback((): Promise<string | null> => {
     if (!refreshing.current) {
       refreshing.current = (async () => {
         try {
           return applySessionToken(await callRefresh());
         } catch (e) {
-          // tab khác vừa làm mới token: cookie đã được thay, thử lại một lần
+          // another tab just rotated the token and replaced the cookie: retry once
           if (e instanceof ApiError && e.code === "REFRESH_TOKEN_ROTATED") {
             await new Promise((r) => setTimeout(r, 300));
             try {
               return applySessionToken(await callRefresh());
             } catch {
-              /* rơi xuống xử lý chung */
+              /* fall through to the common handling */
             }
           }
           clearSession();

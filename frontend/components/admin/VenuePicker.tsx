@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { AdminVenuePage, AdminVenueRow } from "@/lib/types/admin";
 
-/** Ô tìm quán theo tên (không dấu cũng được) rồi chọn một quán. */
+/** Search venues by name (accents optional) and pick one. */
 export default function VenuePicker({
   value,
   onChange,

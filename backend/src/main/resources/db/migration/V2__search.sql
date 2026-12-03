@@ -1,26 +1,26 @@
 -- =====================================================================
--- V2: hàm và chỉ mục phục vụ tra cứu quán
---   - tìm theo tên không dấu (unaccent + pg_trgm)
---   - giờ mở cửa: đang mở, mở suốt một khung giờ (xét qua nửa đêm, mở 24 giờ)
---   - khung giá có giao với một khung giờ không
--- Mọi thời điểm truyền vào là giờ địa phương Hà Nội (timestamp không múi giờ).
+-- V2: search functions and indexes
+--   - accent-insensitive name search (unaccent + pg_trgm)
+--   - opening hours: open now, open for a whole window (overnight, 24 hours)
+--   - whether a price rule overlaps a time window
+-- All inputs are Hanoi local time (timestamp without time zone).
 -- =====================================================================
 
--- unaccent() chỉ là STABLE nên không dùng được trong chỉ mục; bọc lại với từ điển cố định
+-- unaccent() is only STABLE, so it can't be indexed; wrap it with a fixed dictionary
 CREATE FUNCTION immutable_unaccent(text) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
     RETURN public.unaccent('public.unaccent'::regdictionary, $1);
 
--- chuỗi dùng để so khớp: bỏ dấu, chữ thường ("Đậm Sô" -> "dam so")
+-- match key: no accents, lowercase ("Đậm Sô" -> "dam so")
 CREATE FUNCTION search_text(text) RETURNS text
     LANGUAGE sql IMMUTABLE PARALLEL SAFE STRICT
     RETURN lower(immutable_unaccent($1));
 
 CREATE INDEX venues_name_search_trgm ON venues USING gin (search_text(name) gin_trgm_ops);
 
--- Quán có mở tại thời điểm p_at không.
--- Một dòng giờ mở cửa thuộc ngày bắt đầu của nó: dòng qua đêm của hôm trước còn hiệu lực tới close_time hôm nay.
--- 00:00 - 00:00 là mở 24 giờ (overnight = true, mọi giờ đều >= 00:00).
+-- Whether the venue is open at p_at.
+-- A row belongs to its start day: yesterday's overnight row is valid until today's close_time.
+-- 00:00 - 00:00 means 24 hours (overnight = true, every time >= 00:00).
 CREATE FUNCTION venue_open_at(p_venue bigint, p_at timestamp) RETURNS boolean
     LANGUAGE sql STABLE PARALLEL SAFE
     RETURN EXISTS (
@@ -35,8 +35,8 @@ CREATE FUNCTION venue_open_at(p_venue bigint, p_at timestamp) RETURNS boolean
                    AND p_at::time < h.close_time))
     );
 
--- Quán có mở suốt khoảng [p_from, p_to) không (khoảng có thể vắt qua nửa đêm).
--- Gộp các khoảng mở cửa liền nhau (range_agg) rồi kiểm tra có bao trọn khoảng cần tìm.
+-- Whether the venue is open for the whole [p_from, p_to) (may cross midnight).
+-- Merges adjacent open ranges (range_agg) and checks they cover the window.
 CREATE FUNCTION venue_open_during(p_venue bigint, p_from timestamp, p_to timestamp) RETURNS boolean
     LANGUAGE sql STABLE PARALLEL SAFE
     RETURN (
@@ -51,8 +51,8 @@ CREATE FUNCTION venue_open_during(p_venue bigint, p_from timestamp, p_to timesta
         JOIN opening_hours h ON h.venue_id = p_venue AND h.weekday = extract(isodow FROM d.day)
     );
 
--- Một quy tắc giá (nhóm ngày, khung giờ, có thể qua nửa đêm) có giao với khoảng [p_from, p_to) không.
--- Quy tắc qua đêm thuộc ngày bắt đầu: "thứ 6, 18:00 - 02:00" kéo dài tới 02:00 sáng thứ 7.
+-- Whether a price rule (days, time window, maybe overnight) overlaps [p_from, p_to).
+-- Overnight rules belong to their start day: "Fri 18:00 - 02:00" runs until 02:00 Saturday.
 CREATE FUNCTION price_rule_overlaps(p_days smallint[], p_start time, p_end time,
                                     p_from timestamp, p_to timestamp) RETURNS boolean
     LANGUAGE sql IMMUTABLE PARALLEL SAFE

@@ -1,21 +1,39 @@
-# Worker: chạy nền, không nhận HTTP. Kết nối bằng role musicbox_worker,
-# role này không ghi được các bảng dữ liệu chính thức.
+# Worker: background only, no HTTP. Connects as musicbox_worker, which cannot write official data.
 spring:
   main:
     web-application-type: none
-    keep-alive: true            # giữ tiến trình chạy giữa các lần chờ tác vụ
+    keep-alive: true            # keep the process alive between jobs
   datasource:
     username: musicbox_worker
     password: ${MUSICBOX_WORKER_PASSWORD:worker_dev}
   flyway:
-    enabled: false              # chỉ API Server chạy migration
+    enabled: false              # only the API server runs migrations
+  mail:
+    # empty SMTP_HOST = emails are skipped (channel_status.email = SKIPPED); dev uses Mailpit on 1025
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USER:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+  ai:
+    model:
+      chat: ${LLM_PROVIDER:google-genai}    # Spring AI chat model id: google-genai, openai, anthropic...
 
 musicbox:
+  public-url: ${PUBLIC_URL:http://localhost:3000}   # links in emails
+  mail:
+    from: ${SMTP_FROM:Music Box Ha Noi <no-reply@musicbox.local>}
+  llm:
+    provider: ${LLM_PROVIDER:google-genai}  # picks the LlmProvider bean (llm/provider)
   worker:
     enabled: true
-    concurrency: 2              # số tác vụ xử lý song song
-    poll-interval: 15s          # vòng quét dự phòng khi lỡ thông báo LISTEN
+    concurrency: 2              # jobs processed in parallel
+    poll-interval: 15s          # fallback poll for missed LISTEN notifications
   geocoding:
     base-url: https://nominatim.openstreetmap.org
-    # Nominatim yêu cầu User-Agent nhận diện được ứng dụng; nên thêm liên hệ của người vận hành
+    # Nominatim requires an identifying User-Agent; adding the operator's contact is recommended
     user-agent: ${NOMINATIM_USER_AGENT:musicbox-hanoi/0.1}

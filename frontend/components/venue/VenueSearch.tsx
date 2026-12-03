@@ -13,7 +13,7 @@ const PAGE_SIZE = 50;
 
 type Result = { key: string; data?: VenuePage; error?: string };
 
-/** Trang tìm quán: bộ lọc (lưu trên URL), danh sách và bản đồ. */
+/** Search page: filters (in the URL), list and map. */
 export default function VenueSearch() {
   const router = useRouter();
   const pathname = usePathname();

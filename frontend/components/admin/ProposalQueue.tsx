@@ -21,7 +21,7 @@ const STATUS_TABS: { value: ProposalStatus | "ALL"; label: string }[] = [
 
 const TYPES = Object.keys(PROPOSAL_TYPE_LABEL) as ProposalType[];
 
-/** Hàng đợi đề xuất: độ tin cậy cao lên đầu, lọc theo loại và trạng thái. */
+/** Proposal queue: highest confidence first, filter by type and status. */
 export default function ProposalQueue() {
   const { authRequest } = useAuth();
   const [status, setStatus] = useState<ProposalStatus | "ALL">("PENDING");

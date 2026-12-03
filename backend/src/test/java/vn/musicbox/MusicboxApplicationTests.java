@@ -39,7 +39,7 @@ class MusicboxApplicationTests {
                 WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
                   AND table_name NOT IN ('spatial_ref_sys', 'flyway_schema_history')
                 """).query(Long.class).single();
-        assertThat(tables).isEqualTo(19);
+        assertThat(tables).isEqualTo(20);     // 19 in V1 + removal_requests (V3)
     }
 
     @Test
@@ -62,9 +62,9 @@ class MusicboxApplicationTests {
         String url = ((HikariDataSource) dataSource).getJdbcUrl();
         try (Connection c = DriverManager.getConnection(url, "musicbox_worker", "worker_dev");
              Statement st = c.createStatement()) {
-            // được phép: tạo tác vụ
+            // allowed: enqueue jobs
             st.executeUpdate("INSERT INTO jobs (type) VALUES ('extract_price')");
-            // không được phép: ghi bảng giá chính thức
+            // denied: write official price lists
             assertThatThrownBy(() -> st.executeUpdate(
                     "INSERT INTO price_lists (venue_id, origin, confirmed_at) VALUES (1, 'AI', current_date)"))
                     .hasMessageContaining("permission denied");

@@ -4,13 +4,13 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
-/** Chỉ hiện nội dung cho quản trị viên. Quyền thật vẫn do backend kiểm tra ở mọi API /api/admin. */
+/** Renders children for admins only. The backend still enforces access on every /api/admin call. */
 export default function AdminGuard({ children }: { children: React.ReactNode }) {
   const { status, user } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    // đọc đường dẫn lúc chuyển hướng (không dùng usePathname để trang có tham số động vẫn dựng sẵn được khung)
+    // read the path on redirect (not usePathname, so dynamic pages can still prerender the shell)
     if (status === "anonymous") router.replace(`/login?next=${encodeURIComponent(window.location.pathname)}`);
   }, [status, router]);
 

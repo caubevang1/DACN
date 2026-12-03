@@ -10,17 +10,14 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
-/**
- * Test tích hợp profile api trên PostGIS thật (Testcontainers).
- * Mọi lớp test dùng chung annotation này để chia sẻ một context và một container.
- */
+/** API-profile integration tests on real PostGIS (Testcontainers). Shared so all classes reuse one context and container. */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Import(TestcontainersConfiguration.class)
 @SpringBootTest(properties = {
         "spring.flyway.user=" + TestcontainersConfiguration.OWNER,
         "spring.flyway.password=" + TestcontainersConfiguration.OWNER_PASSWORD,
-        // nạp cả dữ liệu khảo sát và dữ liệu mẫu như profile dev
+        // load the survey and demo seeds like the dev profile
         "spring.flyway.locations=classpath:db/migration,filesystem:../database/seed",
         "musicbox.auth.jwt-secret=dGVzdC1zZWNyZXQtZm9yLWp3dC1zaWduaW5nLTMyLWJ5dGVz"
 })

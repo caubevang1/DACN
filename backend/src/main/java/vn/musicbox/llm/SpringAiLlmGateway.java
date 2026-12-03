@@ -11,9 +11,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.content.Media;
 import org.springframework.ai.converter.BeanOutputConverter;
-import org.springframework.ai.google.genai.GoogleGenAiChatOptions;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MimeType;
@@ -26,30 +24,27 @@ import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 
 /**
- * Gọi Gemini qua Spring AI: prompt chữ + ảnh, yêu cầu trả JSON (responseMimeType) theo lược đồ sinh từ record.
- * Gọi thẳng ChatModel (không qua ChatClient) để chữ trong bài đăng không bị hiểu nhầm là template.
+ * Provider-neutral model adapter over Spring AI's {@link ChatModel}: text + image prompt, JSON output
+ * parsed into the result records. Provider specifics (model name, config check, JSON mode) come from {@link LlmProvider}.
+ * Calls ChatModel directly (not ChatClient) so post text is never parsed as a template.
  */
 @Component
 @Profile("worker")
-public class GeminiLlmGateway implements LlmGateway {
+public class SpringAiLlmGateway implements LlmGateway {
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final ObjectProvider<ChatModel> chatModel;
-    private final String model;
-    private final String apiKey;
+    private final LlmProvider provider;
 
-    public GeminiLlmGateway(ObjectProvider<ChatModel> chatModel,
-            @Value("${spring.ai.google.genai.chat.model:}") String model,
-            @Value("${spring.ai.google.genai.api-key:}") String apiKey) {
+    public SpringAiLlmGateway(ObjectProvider<ChatModel> chatModel, LlmProvider provider) {
         this.chatModel = chatModel;
-        this.model = model;
-        this.apiKey = apiKey;
+        this.provider = provider;
     }
 
     @Override
     public String model() {
-        return model;
+        return provider.model();
     }
 
     @Override
@@ -91,9 +86,9 @@ public class GeminiLlmGateway implements LlmGateway {
     }
 
     private <T> T call(String text, ImageInput image, Class<T> type) {
-        if (!StringUtils.hasText(apiKey)) {
-            throw JobFailedException.permanent("Chưa cấu hình GEMINI_API_KEY cho worker");
-        }
+        provider.missingConfig().ifPresent(missing -> {
+            throw JobFailedException.permanent(missing);
+        });
         ChatModel chat = chatModel.getIfAvailable();
         if (chat == null) {
             throw JobFailedException.permanent("Chưa bật mô hình chat (spring.ai.model.chat)");
@@ -104,10 +99,7 @@ public class GeminiLlmGateway implements LlmGateway {
             media.add(Media.builder().mimeType(MimeType.valueOf(image.mimeType())).data(image.bytes()).build());
         }
         UserMessage message = UserMessage.builder().text(text + "\n\n" + converter.getFormat()).media(media).build();
-        GoogleGenAiChatOptions options = GoogleGenAiChatOptions.builder()
-                .responseMimeType("application/json")
-                .build();
-        ChatResponse response = chat.call(new Prompt(message, options));
+        ChatResponse response = chat.call(new Prompt(message, provider.jsonOptions()));
         String out = response.getResult() == null ? null : response.getResult().getOutput().getText();
         if (!StringUtils.hasText(out)) {
             throw JobFailedException.retryable("Mô hình không trả nội dung", null);

@@ -37,11 +37,11 @@ import vn.musicbox.venue.dto.AdminVenueDtos.VenueForm;
 import vn.musicbox.venue.repository.VenueWriteRepository;
 import vn.musicbox.venue.repository.VenueWriteRepository.VenueValues;
 
-/** Quản trị viên thêm, sửa, nhập quán từ CSV. Mọi thay đổi ghi audit_log. */
+/** Admin create, edit and CSV import of venues. Every change is audited. */
 @Service
 public class VenueAdminService {
 
-    /** Cột CSV theo thứ tự trong tệp mẫu; chỉ name bắt buộc. */
+    /** CSV columns in template order; only name is required. */
     public static final List<String> CSV_COLUMNS = List.of("name", "address", "ward", "lat", "lng", "phone", "chain", "fanpage");
     static final int MAX_IMPORT_ROWS = 1000;
 
@@ -111,10 +111,7 @@ public class VenueAdminService {
         return after;
     }
 
-    /**
-     * Nhập quán từ CSV. Lần đọc thứ nhất kiểm tra mọi dòng; chỉ khi không có lỗi và không phải chạy thử
-     * mới ghi, cả tệp trong một transaction.
-     */
+    /** CSV import: the first pass validates every row; only without errors and not a dry run is the whole file written in one transaction. */
     @Transactional
     public ImportReport importCsv(long actorId, byte[] content, boolean dryRun) {
         List<CSVRecord> records = parse(content);
@@ -127,10 +124,10 @@ public class VenueAdminService {
         List<RowError> errors = new ArrayList<>();
         Set<String> seenInFile = new HashSet<>();
         Set<String> reservedSlugs = new HashSet<>();
-        Map<String, String> newChains = new HashMap<>();   // tên chuẩn hóa -> slug chuỗi mới
+        Map<String, String> newChains = new HashMap<>();   // normalized name -> new chain slug
 
         for (CSVRecord r : records) {
-            long line = r.getRecordNumber() + 1;            // dòng 1 là tiêu đề
+            long line = r.getRecordNumber() + 1;            // line 1 is the header
             VenueForm form;
             try {
                 form = new VenueForm(col(r, "name"), col(r, "address"), col(r, "ward"), number(r, "lat"),
@@ -202,7 +199,7 @@ public class VenueAdminService {
         return report;
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private record PlannedRow(long line, VenueForm form, String slug, String chainName, String chainSlug,
             boolean newChain) {
@@ -257,7 +254,7 @@ public class VenueAdminService {
             throw ApiException.badRequest("CSV_ENCODING", "Tệp phải lưu bằng mã UTF-8");
         }
         if (text.startsWith("﻿")) {
-            text = text.substring(1);                       // Excel lưu "CSV UTF-8" kèm BOM
+            text = text.substring(1);                       // Excel saves "CSV UTF-8" with a BOM
         }
         CSVFormat format = CSVFormat.DEFAULT.builder()
                 .setHeader()

@@ -14,7 +14,7 @@ import vn.musicbox.venue.dto.VenueDtos.WardCount;
 import vn.musicbox.venue.dto.VenueSearchParams;
 import vn.musicbox.venue.service.VenueQueryService;
 
-/** API công khai: tìm quán, chi tiết quán, chuỗi quán. */
+/** Public API: venue search, venue detail, chains. */
 @RestController
 public class VenueController {
 
@@ -34,7 +34,7 @@ public class VenueController {
         return venues.wards();
     }
 
-    /** Trả VenueDetail, hoặc {"status": "MERGED", "redirectTo": slug} khi quán đã gộp. */
+    /** VenueDetail, or {"status": "MERGED", "redirectTo": slug} for merged venues. */
     @GetMapping("/api/venues/{slug}")
     public Object detail(@PathVariable String slug) {
         return venues.bySlug(slug);

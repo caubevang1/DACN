@@ -13,7 +13,7 @@ import vn.musicbox.identity.dto.AuthDtos.UserResponse;
 import vn.musicbox.identity.service.AccountService;
 import vn.musicbox.shared.security.CurrentUser;
 
-/** Thông tin cá nhân của người dùng đang đăng nhập. */
+/** Profile of the signed-in user. */
 @RestController
 @RequestMapping("/api/me")
 @Profile("api")

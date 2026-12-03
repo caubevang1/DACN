@@ -13,10 +13,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-/**
- * Tham số tìm quán (GET /api/venues). Mọi tham số đều không bắt buộc.
- * Khung giờ: {@code date} + {@code from}/{@code to}; {@code to <= from} nghĩa là sang ngày hôm sau.
- */
+/** Search parameters (GET /api/venues), all optional. Time window: {@code date} + {@code from}/{@code to}; {@code to <= from} means next day. */
 public record VenueSearchParams(
         @Size(max = 100, message = "Từ khóa tối đa 100 ký tự")
         String q,

@@ -37,7 +37,7 @@ import vn.musicbox.ApiIntegrationTest;
 import vn.musicbox.InMemoryFileStorage;
 import vn.musicbox.MutableClock;
 
-/** API Server: đưa nguồn vào, duyệt đề xuất, quy tắc 30 ngày, quản trị tác vụ. */
+/** API server: source intake, proposal review, 30-day rule, job admin. */
 @ApiIntegrationTest
 class PipelineApiTests {
 
@@ -56,7 +56,7 @@ class PipelineApiTests {
     MutableClock clock;
 
     private String admin;
-    /** Quán, nguồn test tạo ra: xóa sau mỗi test vì các lớp test API dùng chung cơ sở dữ liệu. */
+    /** Venues/sources created by a test, deleted afterwards because API test classes share the database. */
     private final List<Long> venues = new ArrayList<>();
     private final List<Long> sources = new ArrayList<>();
 
@@ -72,7 +72,7 @@ class PipelineApiTests {
         if (!venues.isEmpty()) {
             String ids = venues.stream().map(String::valueOf).collect(Collectors.joining(","));
             sources.addAll(jdbc.sql("SELECT id FROM sources WHERE venue_id IN (" + ids + ")").query(Long.class).list());
-            // bảng giá trước (price_rules trỏ room_types không cascade), rồi quán: sự kiện, đề xuất xóa theo
+            // price lists first (price_rules -> room_types does not cascade), then venues: events and proposals cascade
             jdbc.sql("DELETE FROM price_lists WHERE venue_id IN (" + ids + ")").update();
             jdbc.sql("DELETE FROM venues WHERE id IN (" + ids + ")").update();
         }
@@ -84,7 +84,7 @@ class PipelineApiTests {
         sources.clear();
     }
 
-    // ---------------------------------------------------------------- đưa nguồn vào
+    // ---------------------------------------------------------------- source intake
 
     @Test
     void uploadedImageIsStoredWithSourceAndJobInOneGo() throws Exception {
@@ -141,7 +141,7 @@ class PipelineApiTests {
                 .andExpect(status().isCreated());
     }
 
-    // ---------------------------------------------------------------- duyệt bảng giá
+    // ---------------------------------------------------------------- price list approval
 
     @Test
     void approvingPriceListReplacesActiveListAndShowsOnVenuePage() throws Exception {
@@ -169,7 +169,7 @@ class PipelineApiTests {
                 WHERE venue_id = ? AND status = 'ACTIVE'""").param(v.id).query().singleRow();
         assertThat(list.get("origin")).isEqualTo("AI");
         assertThat(((Number) list.get("source_id")).longValue()).isEqualTo(source);
-        assertThat(list.get("confirmed")).isEqualTo("2026-12-05");    // ngày đăng nguồn
+        assertThat(list.get("confirmed")).isEqualTo("2026-12-05");    // source posted date
         assertThat(jdbc.sql("SELECT status FROM price_lists WHERE id = ?").param(v.priceListId).query(String.class)
                 .single()).isEqualTo("SUPERSEDED");
         assertThat(dataVersion(v.id)).isEqualTo(2);
@@ -239,7 +239,7 @@ class PipelineApiTests {
         assertThat(dataVersion(v.id)).isEqualTo(1);
     }
 
-    // ---------------------------------------------------------------- quy tắc 30 ngày
+    // ---------------------------------------------------------------- 30-day rule
 
     @Test
     void recentOwnerPricesAreProtectedExceptNewerOfficialPosts() throws Exception {
@@ -247,7 +247,7 @@ class PipelineApiTests {
         jdbc.sql("INSERT INTO venue_pages (venue_id, page_url) VALUES (?, ?)")
                 .params(v.id, "https://www.facebook.com/" + v.slug).update();
 
-        // ảnh tải lên không phải từ fanpage chính thức: tự từ chối
+        // uploaded image, not from the official fanpage: auto-rejected
         long image = proposal(v.id, source(v.id, "IMAGE", null, "2026-12-08T09:00:00+07:00"), "PRICE_LIST",
                 priceContent(60000), 1, 0.9);
         mvc.perform(auth(get("/api/admin/proposals/" + image)))
@@ -258,14 +258,14 @@ class PipelineApiTests {
         assertThat(jdbc.sql("SELECT status || ' ' || review_note FROM proposals WHERE id = ?").param(image)
                 .query(String.class).single()).startsWith("REJECTED Chủ quán đã cập nhật bảng giá ngày 01/12/2026");
 
-        // bài trên fanpage chính thức nhưng cũ hơn lần cập nhật của chủ quán: vẫn từ chối
+        // official fanpage post older than the owner's update: still rejected
         long older = proposal(v.id, source(v.id, "POST", "https://m.facebook.com/" + v.slug + "/posts/1",
                 "2026-11-28T09:00:00+07:00"), "PRICE_LIST", priceContent(61000), 1, 0.9);
         mvc.perform(auth(json(post("/api/admin/proposals/" + older + "/approve"), "{\"venueVersion\": 1}")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.detail", containsString("không mới hơn")));
 
-        // bài mới hơn trên fanpage chính thức: được ghi đè
+        // newer official fanpage post: may overwrite
         long newer = proposal(v.id, source(v.id, "POST", "https://www.facebook.com/" + v.slug + "/posts/2",
                 "2026-12-08T09:00:00+07:00"), "PRICE_LIST", priceContent(62000), 1, 0.9);
         mvc.perform(auth(get("/api/admin/proposals/" + newer)))
@@ -283,12 +283,12 @@ class PipelineApiTests {
         long p = proposal(v.id, source(v.id, "IMAGE", null, null), "PRICE_LIST", priceContent(60000), 1, 0.9);
         mvc.perform(auth(json(post("/api/admin/proposals/" + p + "/approve"), "{\"venueVersion\": 1}")))
                 .andExpect(status().isOk());
-        // nguồn không ghi ngày đăng: ngày xác nhận là ngày duyệt
+        // source without a posted date: confirmed on the approval date
         assertThat(jdbc.sql("SELECT confirmed_at::text FROM price_lists WHERE venue_id = ? AND status = 'ACTIVE'")
                 .param(v.id).query(String.class).single()).isEqualTo("2026-12-10");
     }
 
-    // ---------------------------------------------------------------- sự kiện, địa chỉ, gộp quán
+    // ---------------------------------------------------------------- events, address, merge
 
     @Test
     void approvingEventAddressAndMerge() throws Exception {
@@ -342,7 +342,7 @@ class PipelineApiTests {
         mvc.perform(auth(get("/api/admin/proposals?status=BOGUS"))).andExpect(status().isBadRequest());
     }
 
-    // ---------------------------------------------------------------- tác vụ
+    // ---------------------------------------------------------------- jobs
 
     @Test
     void failedJobsCanBeRetriedAndPipelineJobsTriggered() throws Exception {
@@ -374,12 +374,12 @@ class PipelineApiTests {
         jdbc.sql("DELETE FROM jobs WHERE id = ? OR type IN ('scan_duplicates', 'geocode_venue')").param(failed).update();
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private record TestVenue(long id, String slug, String name, long priceListId) {
     }
 
-    /** Quán thử có loại phòng "Phòng nhỏ" và một bảng giá đang hiệu lực (40.000 đ/giờ). */
+    /** Test venue with room type "Phòng nhỏ" and an active price list (40,000 VND/hour). */
     private TestVenue venue(String origin, LocalDate confirmedAt) {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String slug = "duyet-" + suffix;

@@ -28,12 +28,12 @@ import vn.musicbox.venue.repository.VenueDetailRepository.VenueRow;
 import vn.musicbox.venue.repository.VenueSearchRepository;
 import vn.musicbox.venue.repository.VenueSearchRepository.Criteria;
 
-/** Tra cứu quán cho người dùng: danh sách, chi tiết, chuỗi. Chỉ đọc. */
+/** Read-only venue lookups for users: list, detail, chains. */
 @Service
 @Transactional(readOnly = true)
 public class VenueQueryService {
 
-    /** Bảng giá xác nhận quá số ngày này hiện nhãn "có thể đã thay đổi". */
+    /** Price lists confirmed longer ago than this show a "may have changed" label. */
     public static final int STALE_AFTER_DAYS = 90;
 
     private final VenueSearchRepository search;
@@ -54,10 +54,7 @@ public class VenueQueryService {
         return search.wards();
     }
 
-    /**
-     * Chi tiết quán theo slug. Trả {@link MergedVenue} nếu quán đã gộp vào quán khác.
-     * Quán ẩn (HIDDEN) coi như không tồn tại.
-     */
+    /** Venue detail by slug; {@link MergedVenue} if merged. HIDDEN venues are treated as missing. */
     public Object bySlug(String slug) {
         LocalDateTime now = LocalDateTime.now(clock);
         VenueRow v = detail.findBySlug(slug, now)
@@ -73,7 +70,8 @@ public class VenueQueryService {
         return new VenueDetail(v.id(), v.slug(), v.name(), v.status(), v.address(), v.ward(), v.lat(), v.lng(),
                 v.phone(), v.chain(), v.fanpageUrl(), v.minBookingMinutes(),
                 "ACTIVE".equals(v.status()) && v.openNow(),
-                detail.openingHours(v.id()), roomTypes, priceList, detail.events(v.id(), now.toLocalDate()));
+                detail.openingHours(v.id()), roomTypes, priceList, detail.events(v.id(), now.toLocalDate()),
+                v.hasOwner());
     }
 
     public ChainDetail chain(String slug) {
@@ -109,7 +107,7 @@ public class VenueQueryService {
             from = day.atTime(p.from());
             to = day.atTime(p.to());
             if (!to.isAfter(from)) {
-                to = to.plusDays(1);          // 23:00 - 01:00: sang ngày hôm sau
+                to = to.plusDays(1);          // 23:00 - 01:00: runs into the next day
             }
         }
         return new Criteria(blankToNull(p.q()), p.lat(), p.lng(), p.hasPoint() ? p.radiusOrDefault() : null,

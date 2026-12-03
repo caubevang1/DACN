@@ -9,12 +9,12 @@ import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 
 /**
- * Cổng gọi mô hình ngôn ngữ. Bản thật là Gemini qua Spring AI; test thay bằng bản giả trả kết quả cố định.
- * Lỗi gọi mô hình ném ngoại lệ: worker coi là lỗi tạm thời và thử lại.
+ * Port to the language model. Production uses Spring AI; tests use a fake with fixed results.
+ * Call failures throw: the worker treats them as transient and retries.
  */
 public interface LlmGateway {
 
-    /** Tên mô hình, ghi vào {@code proposals.model}. */
+    /** Model name, stored in {@code proposals.model}. */
     String model();
 
     PriceListResult readPriceList(ImageInput image, VenueContext venue);
@@ -28,7 +28,7 @@ public interface LlmGateway {
     record ImageInput(byte[] bytes, String mimeType) {
     }
 
-    /** Ngữ cảnh quán để mô hình dùng đúng tên loại phòng đã có. */
+    /** Venue context so the model reuses existing room type names. */
     record VenueContext(String name, String address, List<String> roomTypes, LocalDate postedAt) {
     }
 

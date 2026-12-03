@@ -25,7 +25,7 @@ import vn.musicbox.ingestion.service.SourceAdminService;
 import vn.musicbox.shared.security.CurrentUser;
 import vn.musicbox.shared.storage.FileStorage.StoredFile;
 
-/** Quản trị viên tải ảnh bảng giá, dán bài đăng; xem trạng thái xử lý. */
+/** Admin source intake: upload price images, paste posts, see processing status. */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
 @Validated

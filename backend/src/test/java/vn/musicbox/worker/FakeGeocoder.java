@@ -7,7 +7,7 @@ import java.util.function.Function;
 
 import vn.musicbox.ingestion.geo.Geocoder;
 
-/** Geocoder giả: trả kết quả theo hàm test đặt, ghi lại địa chỉ đã tra. */
+/** Fake geocoder: answers via a test-set function and records queries. */
 public class FakeGeocoder implements Geocoder {
 
     public Function<String, Optional<GeoPoint>> answer = q -> Optional.empty();

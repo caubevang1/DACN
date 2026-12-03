@@ -1,4 +1,4 @@
-/** Kiểu dữ liệu của API tra cứu quán (backend: vn.musicbox.venue.dto.VenueDtos). Giá tính bằng đồng/giờ. */
+/** Venue search API types (backend: vn.musicbox.venue.dto.VenueDtos). Prices in VND per hour. */
 
 export type ChainRef = { slug: string; name: string };
 
@@ -23,7 +23,7 @@ export type VenuePage = { items: VenueSummary[]; total: number; page: number; si
 
 export type WardCount = { ward: string; venues: number };
 
-/** weekday: 1 = thứ 2 ... 7 = chủ nhật; giờ dạng "HH:mm:ss" */
+/** weekday: 1 = Monday ... 7 = Sunday; times "HH:mm:ss" */
 export type OpeningHour = { weekday: number; open: string; close: string; overnight: boolean };
 
 export type RoomType = { id: number; name: string; minCapacity: number; maxCapacity: number };
@@ -79,6 +79,8 @@ export type VenueDetail = {
   roomTypes: RoomType[];
   priceList: PriceList | null;
   events: VenueEvent[];
+  /** Claimed by a verified owner */
+  hasOwner: boolean;
 };
 
 export type MergedVenue = { status: "MERGED"; redirectTo: string };

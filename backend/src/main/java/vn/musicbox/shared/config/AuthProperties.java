@@ -4,7 +4,7 @@ import java.time.Duration;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
-/** Cấu hình đăng nhập: khóa ký JWT, thời hạn token, cờ Secure của cookie refresh. */
+/** Auth settings: JWT signing key, token lifetimes, Secure flag of the refresh cookie. */
 @ConfigurationProperties("musicbox.auth")
 public record AuthProperties(
         String jwtSecret,

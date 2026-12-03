@@ -8,10 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import vn.musicbox.shared.security.CurrentUser;
 
-/**
- * Quyền chủ quán: người dùng là chủ của quán khi {@code venues.owner_id} trỏ tới họ.
- * Dùng trong controller: {@code @PreAuthorize("@ownerAccess.isOwner(#venueId)")}.
- */
+/** Owner check: the user owns a venue when {@code venues.owner_id} points to them. Use as {@code @PreAuthorize("@ownerAccess.isOwner(#venueId)")}. */
 @Service("ownerAccess")
 @Transactional(readOnly = true)
 public class OwnerAccess {
@@ -22,7 +19,7 @@ public class OwnerAccess {
         this.jdbc = jdbc;
     }
 
-    /** Người dùng đang đăng nhập có phải chủ của quán này không. */
+    /** Whether the current user owns this venue. */
     public boolean isOwner(long venueId) {
         return isOwner(CurrentUser.id(), venueId);
     }
@@ -39,15 +36,18 @@ public class OwnerAccess {
 
     public List<OwnedVenue> venuesOf(long userId) {
         return jdbc.sql("""
-                SELECT id, name, slug, status FROM venues
-                WHERE owner_id = ? AND status <> 'MERGED'
-                ORDER BY name
+                SELECT v.id, v.name, v.slug, v.status,
+                       (SELECT count(*) FROM proposals p WHERE p.venue_id = v.id AND p.status = 'AWAITING_OWNER') AS awaiting
+                FROM venues v
+                WHERE v.owner_id = ? AND v.status <> 'MERGED'
+                ORDER BY v.name
                 """)
                 .param(userId)
                 .query(OwnedVenue.class)
                 .list();
     }
 
-    public record OwnedVenue(long id, String name, String slug, String status) {
+    /** {@code awaiting}: changes from the owner's posts waiting for confirmation. */
+    public record OwnedVenue(long id, String name, String slug, String status, long awaiting) {
     }
 }

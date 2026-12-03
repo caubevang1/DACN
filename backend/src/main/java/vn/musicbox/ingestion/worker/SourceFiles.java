@@ -9,7 +9,7 @@ import vn.musicbox.shared.storage.FileStorage;
 import vn.musicbox.shared.storage.FileStorage.StoredFile;
 import vn.musicbox.shared.storage.FileStorage.StoredFileNotFoundException;
 
-/** Đọc ảnh của nguồn từ kho tệp để gửi cho mô hình. */
+/** Loads a source image from the file store for the model. */
 @Component
 @Profile("worker")
 public class SourceFiles {

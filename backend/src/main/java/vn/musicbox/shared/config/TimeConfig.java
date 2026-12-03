@@ -7,10 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/**
- * Đồng hồ của hệ thống theo giờ Hà Nội. Mọi phép tính "hôm nay", "đang mở cửa", hạn sự kiện
- * lấy giờ từ bean này (không dùng now() của cơ sở dữ liệu) để kiểm thử đặt được thời điểm.
- */
+/** System clock in Hanoi time. "Today", "open now" and event expiry use this bean, not the database now(), so tests can set the time. */
 @Configuration
 public class TimeConfig {
 

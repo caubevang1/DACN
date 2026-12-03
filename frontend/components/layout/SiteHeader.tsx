@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import NotificationBell from "@/components/layout/NotificationBell";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
 export default function SiteHeader() {
@@ -35,6 +36,7 @@ export default function SiteHeader() {
                   Quán của tôi
                 </Link>
               )}
+              <NotificationBell />
               <Link href="/account" className="font-medium hover:underline">
                 {user.displayName}
               </Link>

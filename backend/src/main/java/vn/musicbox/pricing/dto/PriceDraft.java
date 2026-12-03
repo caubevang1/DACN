@@ -4,9 +4,9 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * Bảng giá dạng nháp: nội dung đề xuất PRICE_LIST ({@code proposals.content}) và bản quản trị viên sửa trước khi duyệt.
- * Giờ dạng "HH:mm"; ngày 1 = thứ 2 ... 7 = chủ nhật; giá theo giờ, đơn vị đồng.
- * {@code warnings}: các lỗi quy tắc phát hiện được lúc tạo đề xuất (không gửi lên khi duyệt).
+ * Draft price list: PRICE_LIST proposal content ({@code proposals.content}) and the admin's edited version.
+ * Times "HH:mm"; days 1 = Monday ... 7 = Sunday; prices per hour in VND.
+ * {@code warnings}: rule violations found when the proposal was created (not sent back on approval).
  */
 public record PriceDraft(LocalDate effectiveFrom, List<RoomTypeDraft> roomTypes, List<RuleDraft> rules, String notes,
         List<String> warnings) {
@@ -24,7 +24,7 @@ public record PriceDraft(LocalDate effectiveFrom, List<RoomTypeDraft> roomTypes,
     public record RoomTypeDraft(String name, Integer minCapacity, Integer maxCapacity) {
     }
 
-    /** {@code unitGuessed}: ảnh chỉ ghi "30" không có đơn vị (bỏ trống là false). */
+    /** {@code unitGuessed}: the image said "30" without a unit (null means false). */
     public record RuleDraft(String roomType, List<Integer> days, String start, String end, Integer pricePerHour,
             Boolean unitGuessed) {
 

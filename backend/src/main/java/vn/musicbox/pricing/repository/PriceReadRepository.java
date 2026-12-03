@@ -19,7 +19,7 @@ import vn.musicbox.pricing.dto.PriceDraft.RuleDraft;
 import vn.musicbox.pricing.service.PriceRuleChecker;
 import vn.musicbox.pricing.service.PriceRuleChecker.KnownRoomType;
 
-/** Đọc loại phòng và bảng giá đang hiệu lực dưới dạng nháp (dùng ở worker và trang duyệt). */
+/** Room types and the active price list as a draft (used by the worker and the review page). */
 @Repository
 public class PriceReadRepository {
 
@@ -33,7 +33,7 @@ public class PriceReadRepository {
     public record ActivePrice(long id, String origin, LocalDate confirmedAt, PriceDraft draft) {
     }
 
-    /** Loại phòng đã có, khóa là tên chuẩn hóa. */
+    /** Existing room types keyed by normalized name. */
     public Map<String, KnownRoomType> roomTypes(long venueId) {
         Map<String, KnownRoomType> out = new LinkedHashMap<>();
         jdbc.sql("SELECT name, min_capacity, max_capacity FROM room_types WHERE venue_id = ? ORDER BY max_capacity, name")
@@ -45,7 +45,7 @@ public class PriceReadRepository {
         return out;
     }
 
-    /** Bảng giá đang hiệu lực, cùng dạng với nội dung đề xuất để so sánh. */
+    /** Active price list, shaped like proposal content for diffing. */
     public Optional<ActivePrice> activePrice(long venueId) {
         record Head(long id, String origin, LocalDate effectiveFrom, LocalDate confirmedAt) {
         }

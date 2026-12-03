@@ -13,20 +13,20 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Hàng đợi tác vụ trên bảng {@code jobs}.
+ * Job queue on the {@code jobs} table.
  * <ul>
- * <li>Nhận việc bằng một câu UPDATE ... FOR UPDATE SKIP LOCKED: nhiều worker chạy song song không nhận trùng.</li>
- * <li>Job RUNNING quá {@code locked_until} (worker chết giữa chừng) được nhận lại.</li>
- * <li>Lỗi tạm thời thử lại sau 1, 5, 30 phút; lần thứ tư vẫn lỗi thì FAILED.</li>
+ * <li>Claims with UPDATE ... FOR UPDATE SKIP LOCKED, so parallel workers never take the same job.</li>
+ * <li>RUNNING jobs past {@code locked_until} (crashed worker) are claimed again.</li>
+ * <li>Transient errors retry after 1, 5 and 30 minutes, then FAILED.</li>
  * </ul>
- * Thời điểm lấy từ {@link Clock} của ứng dụng (không dùng now() của cơ sở dữ liệu) để test đặt được giờ.
+ * Time comes from the app {@link Clock}, not the database now(), so tests can control it.
  */
 @Component
 public class JobQueue {
 
-    /** Thời gian giữ việc; quá hạn mà chưa xong thì coi như worker đã chết. */
+    /** Lease length; a job not finished by then is considered abandoned. */
     public static final Duration LOCK = Duration.ofMinutes(5);
-    /** Khoảng chờ trước lần thử lại thứ 1, 2, 3. */
+    /** Delay before retry 1, 2 and 3. */
     public static final List<Duration> RETRY_DELAYS = List.of(Duration.ofMinutes(1), Duration.ofMinutes(5),
             Duration.ofMinutes(30));
     public static final int MAX_ATTEMPTS = RETRY_DELAYS.size() + 1;
@@ -42,8 +42,8 @@ public class JobQueue {
     }
 
     /**
-     * Thêm tác vụ (gọi trong transaction của nơi tạo dữ liệu để dữ liệu và tác vụ cùng thành công).
-     * Trùng {@code dedupKey} thì không thêm, trả về empty. Trigger jobs_notify đánh thức worker.
+     * Enqueues a job inside the caller's transaction, so data and job commit together.
+     * Returns empty on a duplicate {@code dedupKey}. The jobs_notify trigger wakes the worker.
      */
     public Optional<Long> enqueue(String type, Map<String, ?> payload, String dedupKey) {
         return jdbc.sql("""
@@ -60,7 +60,7 @@ public class JobQueue {
                 .optional();
     }
 
-    /** Có tác vụ loại này (cùng tham số) đang chờ hoặc đang chạy không. */
+    /** Whether a job of this type with this parameter is pending or running. */
     public boolean hasOpen(String type, String payloadKey, Object payloadValue) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM jobs
@@ -74,7 +74,7 @@ public class JobQueue {
                 .single();
     }
 
-    /** Nhận một việc đến hạn; empty nếu không còn việc. */
+    /** Claims one due job; empty when there is none. */
     public Optional<Job> claim() {
         OffsetDateTime now = now();
         return jdbc.sql("""
@@ -95,7 +95,7 @@ public class JobQueue {
                 .optional();
     }
 
-    /** Job RUNNING quá hạn mà đã hết lượt thử: chuyển FAILED (không nhận lại nữa). */
+    /** Fails expired RUNNING jobs that have no attempts left. */
     public int failExpired() {
         return jdbc.sql("""
                 UPDATE jobs SET status = 'FAILED', locked_until = NULL,
@@ -113,7 +113,7 @@ public class JobQueue {
                 .update();
     }
 
-    /** Ghi lỗi: còn lượt và lỗi tạm thời thì hẹn chạy lại, nếu không thì FAILED. */
+    /** Records an error: reschedule if retryable with attempts left, otherwise FAILED. */
     public void fail(Job job, String error, boolean retryable) {
         String message = error == null ? "Lỗi không rõ" : error.length() > 2000 ? error.substring(0, 2000) : error;
         if (retryable && job.attempts() < MAX_ATTEMPTS) {

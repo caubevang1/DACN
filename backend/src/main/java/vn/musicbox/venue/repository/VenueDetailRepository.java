@@ -19,7 +19,7 @@ import vn.musicbox.venue.dto.VenueDtos.OpeningHour;
 import vn.musicbox.venue.dto.VenueDtos.RoomTypeView;
 import vn.musicbox.venue.dto.VenueDtos.SourceView;
 
-/** Đọc các phần của trang chi tiết quán. */
+/** Reads the parts of the venue detail page. */
 @Repository
 public class VenueDetailRepository {
 
@@ -31,7 +31,7 @@ public class VenueDetailRepository {
 
     public record VenueRow(long id, String slug, String name, String status, String address, String ward,
             Double lat, Double lng, String phone, int minBookingMinutes, ChainRef chain, String fanpageUrl,
-            String mergedIntoSlug, boolean openNow) {
+            String mergedIntoSlug, boolean openNow, boolean hasOwner) {
     }
 
     public record PriceListRow(long id, String origin, LocalDate effectiveFrom, LocalDate confirmedAt,
@@ -47,7 +47,8 @@ public class VenueDetailRepository {
                 SELECT v.id, v.slug, v.name, v.status, coalesce(v.address_norm, v.address_raw) AS address, v.ward,
                        ST_Y(v.location::geometry) AS lat, ST_X(v.location::geometry) AS lng,
                        v.phone, v.min_booking_minutes, c.slug AS chain_slug, c.name AS chain_name,
-                       vp.page_url, m.slug AS merged_slug, venue_open_at(v.id, :now) AS open_now
+                       vp.page_url, m.slug AS merged_slug, venue_open_at(v.id, :now) AS open_now,
+                       v.owner_id IS NOT NULL AS has_owner
                 FROM venues v
                 LEFT JOIN chains c ON c.id = v.chain_id
                 LEFT JOIN venue_pages vp ON vp.venue_id = v.id
@@ -63,7 +64,8 @@ public class VenueDetailRepository {
                             (Double) rs.getObject("lat"), (Double) rs.getObject("lng"), rs.getString("phone"),
                             rs.getInt("min_booking_minutes"),
                             chainSlug == null ? null : new ChainRef(chainSlug, rs.getString("chain_name")),
-                            rs.getString("page_url"), rs.getString("merged_slug"), rs.getBoolean("open_now"));
+                            rs.getString("page_url"), rs.getString("merged_slug"), rs.getBoolean("open_now"),
+                            rs.getBoolean("has_owner"));
                 })
                 .optional();
     }
@@ -124,7 +126,7 @@ public class VenueDetailRepository {
                 .list();
     }
 
-    /** Sự kiện chưa kết thúc (end_date >= hôm nay), kể cả sắp diễn ra. */
+    /** Events not yet ended (end_date >= today), including upcoming ones. */
     public List<EventView> events(long venueId, LocalDate today) {
         return jdbc.sql("""
                 SELECT e.id, e.type, e.title, e.conditions, e.start_date, e.end_date, e.end_guessed, s.url

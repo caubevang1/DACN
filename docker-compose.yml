@@ -1,11 +1,11 @@
-# Hạ tầng cho môi trường phát triển: PostgreSQL + PostGIS, kho S3, Adminer.
-# Backend và frontend chạy trực tiếp trên máy (xem README).
-# Chạy:  docker compose up -d
-# Mật khẩu lấy từ .env (sao chép từ .env.example); không có .env thì dùng giá trị dev mặc định bên dưới.
-# Dựng lại từ đầu (xóa dữ liệu):  docker compose down -v  rồi  docker compose up -d
+# Dev infrastructure: PostgreSQL + PostGIS, S3 store, Mailpit (email), Adminer.
+# Backend and frontend run on the host (see README).
+# Start:  docker compose up -d
+# Passwords come from .env (copied from .env.example); without it the dev defaults below apply.
+# Reset (deletes data):  docker compose down -v, then docker compose up -d
 #
-# Lần khởi tạo đầu, PostgreSQL chỉ tạo hai role musicbox_api, musicbox_worker.
-# Lược đồ và dữ liệu seed do Flyway tạo khi backend chạy profile api.
+# On first init PostgreSQL only creates the musicbox_api and musicbox_worker roles.
+# Schema and seed data are created by Flyway when the backend runs the api profile.
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -27,9 +27,9 @@ services:
       timeout: 3s
       retries: 10
 
-  # Kho tệp tương thích S3 (ảnh bảng giá, ảnh bài đăng, giấy tờ xác minh).
-  # MinIO đã ngừng phát hành image công khai nên dùng SeaweedFS; backend gọi qua AWS S3 SDK,
-  # đổi nhà cung cấp chỉ cần đổi S3_ENDPOINT. Khóa dev ở deploy/s3/s3.json.
+  # S3-compatible file store (price images, post images, ownership documents).
+  # MinIO no longer publishes public images, so SeaweedFS; the backend uses the AWS S3 SDK,
+  # so switching providers only changes S3_ENDPOINT. Dev keys in deploy/s3/s3.json.
   s3:
     image: chrislusf/seaweedfs:latest
     command: server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json
@@ -38,6 +38,13 @@ services:
     volumes:
       - s3-data:/data
       - ./deploy/s3/s3.json:/etc/seaweedfs/s3.json:ro
+
+  # Catches all outgoing email in dev (nothing is delivered); inbox at http://localhost:8025
+  mail:
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # web inbox
 
   adminer:
     image: adminer:4

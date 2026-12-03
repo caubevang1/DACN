@@ -31,7 +31,7 @@ public class AccountService {
     private final RefreshTokenService refreshTokens;
     private final OwnerAccess ownerAccess;
     private final AuditService audit;
-    /** So mật khẩu với mã băm giả khi email không tồn tại, để thời gian phản hồi không lộ email nào đã đăng ký. */
+    /** Checked against a dummy hash for unknown emails so response time does not reveal registered emails. */
     private final String dummyHash;
 
     public AccountService(UserRepository users, PasswordEncoder passwordEncoder, AccessTokenService accessTokens,
@@ -56,7 +56,7 @@ public class AccountService {
             user = users.saveAndFlush(new User(email, passwordEncoder.encode(req.password()),
                     req.displayName().trim(), blankToNull(req.phone())));
         } catch (DataIntegrityViolationException e) {
-            throw emailTaken();          // hai yêu cầu đăng ký cùng email cùng lúc
+            throw emailTaken();          // concurrent sign-ups with the same email
         }
         return startSession(user, device);
     }
@@ -103,7 +103,7 @@ public class AccountService {
         return toResponse(user);
     }
 
-    /** Đổi mật khẩu: bắt buộc đúng mật khẩu cũ; đăng xuất mọi thiết bị khác. */
+    /** Requires the current password; signs out every other device. */
     @Transactional
     public void changePassword(long userId, ChangePasswordRequest req, String currentRefreshToken) {
         User user = load(userId);
@@ -154,7 +154,7 @@ public class AccountService {
         return ApiException.conflict("EMAIL_TAKEN", "Email này đã được đăng ký");
     }
 
-    /** Kết quả đăng nhập: body trả cho client và refresh token để đặt vào cookie. */
+    /** Login result: response body plus the refresh token for the cookie. */
     public record Session(AuthResponse body, String refreshToken) {
     }
 }

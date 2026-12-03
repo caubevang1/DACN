@@ -35,9 +35,8 @@ import org.springframework.web.servlet.HandlerExceptionResolver;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 
 /**
- * Xác thực bằng access token JWT (HS256) gửi trong header {@code Authorization: Bearer}.
- * Vai trò lấy từ claim {@code roles}: USER, ADMIN. Chủ quán không phải vai trò riêng,
- * được kiểm tra theo {@code venues.owner_id} (xem owner.service.OwnerAccess).
+ * Authenticates with a JWT access token ({@code Authorization: Bearer}). Roles come from the {@code roles} claim: USER, ADMIN.
+ * Owners are not a role; ownership is checked via {@code venues.owner_id} (see owner.service.OwnerAccess).
  */
 @Configuration
 @Profile("api")
@@ -67,7 +66,7 @@ public class SecurityConfig {
                 .oauth2ResourceServer(rs -> rs
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
                         .authenticationEntryPoint((req, res, ex) -> resolver.resolveException(req, res, null, ex)))
-                // lỗi 401/403 trả cùng dạng JSON với mọi lỗi khác (GlobalExceptionHandler)
+                // 401/403 use the same JSON shape as every other error (GlobalExceptionHandler)
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((req, res, e) -> resolver.resolveException(req, res, null, e))
                         .accessDeniedHandler((req, res, e) -> resolver.resolveException(req, res, null, e)));
@@ -84,16 +83,16 @@ public class SecurityConfig {
         String secret = props.jwtSecret();
         if (secret == null || secret.isBlank()) {
             if (!Arrays.asList(env.getActiveProfiles()).contains("dev")) {
-                throw new IllegalStateException("Thiếu JWT_SECRET (chuỗi base64 >= 32 byte)");
+                throw new IllegalStateException("JWT_SECRET is missing (base64, >= 32 bytes)");
             }
             byte[] random = new byte[32];
             new SecureRandom().nextBytes(random);
-            log.warn("JWT_SECRET trống: dùng khóa ngẫu nhiên, token cũ mất hiệu lực mỗi lần khởi động lại");
+            log.warn("JWT_SECRET is empty: using a random key, tokens are invalidated on every restart");
             return new SecretKeySpec(random, "HmacSHA256");
         }
         byte[] key = Base64.getDecoder().decode(secret.trim());
         if (key.length < 32) {
-            throw new IllegalStateException("JWT_SECRET phải dài ít nhất 32 byte sau khi giải mã base64");
+            throw new IllegalStateException("JWT_SECRET must be at least 32 bytes after base64 decoding");
         }
         return new SecretKeySpec(key, "HmacSHA256");
     }

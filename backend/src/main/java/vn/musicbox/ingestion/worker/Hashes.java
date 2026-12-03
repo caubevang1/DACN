@@ -5,7 +5,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-/** Mã băm dữ liệu vào ({@code proposals.input_hash}) để chạy lại không sinh đề xuất trùng. */
+/** Input hash ({@code proposals.input_hash}) so reruns do not duplicate proposals. */
 public final class Hashes {
 
     private Hashes() {

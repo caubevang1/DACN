@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 import vn.musicbox.shared.audit.AuditService;
 import vn.musicbox.shared.exception.ApiException;
 
-/** Trang quản trị tác vụ: xem việc lỗi, chạy lại, kích hoạt chuẩn hóa địa chỉ và quét quán trùng. */
+/** Job admin: list failures, retry, trigger geocoding and duplicate scans. */
 @Service
 public class JobAdminService {
 
@@ -73,7 +73,7 @@ public class JobAdminService {
                 counts.getOrDefault("FAILED", 0L), counts.getOrDefault("DONE", 0L)));
     }
 
-    /** Chạy lại một việc FAILED: về PENDING, đặt lại số lần thử, đánh thức worker. */
+    /** Retries a FAILED job: back to PENDING with attempts reset, and wakes the worker. */
     @Transactional
     public void retry(long actorId, long id) {
         String type = jdbc.sql("""
@@ -91,7 +91,7 @@ public class JobAdminService {
         audit.record(actorId, "JOB_RETRIED", "job", id, null, Map.of("type", type));
     }
 
-    /** Chuẩn hóa địa chỉ + tìm tọa độ cho một quán. */
+    /** Normalizes the address and geocodes one venue. */
     @Transactional
     public long geocodeVenue(long actorId, long venueId) {
         Boolean exists = jdbc.sql("SELECT status <> 'MERGED' FROM venues WHERE id = ?").param(venueId)
@@ -108,7 +108,7 @@ public class JobAdminService {
         return jobId;
     }
 
-    /** Quét toàn bộ quán tìm cặp trùng. */
+    /** Scans all venues for duplicate pairs. */
     @Transactional
     public long scanDuplicates(long actorId) {
         if (queue.hasOpen(JobTypes.SCAN_DUPLICATES, null, null)) {

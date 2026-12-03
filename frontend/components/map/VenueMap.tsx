@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 import { Circle, CircleMarker, MapContainer, Popup, TileLayer, useMap } from "react-leaflet";
 
-/** Trung tâm Hà Nội (Hồ Gươm) khi chưa có điểm nào. */
+/** Hanoi center (Hoan Kiem Lake) when there are no points. */
 const HANOI: LatLngExpression = [21.0285, 105.8542];
 
 export type MapPoint = {
@@ -20,7 +20,7 @@ export type MapPoint = {
 
 type Props = {
   points: MapPoint[];
-  /** Vị trí người dùng và bán kính tìm (km) */
+  /** User location and search radius (km) */
   center?: { lat: number; lng: number; radiusKm?: number } | null;
   selectedId?: number | null;
   onSelect?: (id: number) => void;
@@ -28,7 +28,7 @@ type Props = {
   zoom?: number;
 };
 
-/** Bản đồ OpenStreetMap; quán vẽ bằng chấm tròn (không cần tệp ảnh marker). */
+/** OpenStreetMap map; venues drawn as circles (no marker images needed). */
 export default function VenueMap({ points, center, selectedId, onSelect, className, zoom = 13 }: Props) {
   return (
     <MapContainer center={HANOI} zoom={zoom} scrollWheelZoom className={className ?? "h-full w-full"}>
@@ -81,7 +81,7 @@ export default function VenueMap({ points, center, selectedId, onSelect, classNa
   );
 }
 
-/** Đưa khung nhìn về vừa các điểm mỗi khi kết quả đổi. */
+/** Fits the view to the points whenever the results change. */
 function FitView({ points, center, zoom }: Pick<Props, "points" | "center"> & { zoom: number }) {
   const map = useMap();
   const key = points.map((p) => p.id).join(",") + (center ? `@${center.lat},${center.lng},${center.radiusKm}` : "");
@@ -96,7 +96,7 @@ function FitView({ points, center, zoom }: Pick<Props, "points" | "center"> & { 
     } else {
       map.fitBounds(coords as LatLngBoundsExpression, { padding: [32, 32], maxZoom: 16 });
     }
-    // chỉ chạy lại khi tập điểm thật sự đổi
+    // rerun only when the set of points actually changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, map]);
 

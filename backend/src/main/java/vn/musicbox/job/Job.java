@@ -2,7 +2,7 @@ package vn.musicbox.job;
 
 import tools.jackson.databind.JsonNode;
 
-/** Một tác vụ đã được worker nhận (status = RUNNING). {@code attempts} tính cả lần đang chạy. */
+/** A claimed job (status RUNNING). {@code attempts} includes the current run. */
 public record Job(long id, String type, JsonNode payload, int attempts) {
 
     public long longParam(String name) {

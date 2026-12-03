@@ -11,7 +11,7 @@ import vn.musicbox.llm.LlmResults.DuplicateVerdict;
 import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 
-/** Mô hình giả: mỗi test đặt câu trả lời; ghi lại các lần gọi. */
+/** Fake model: each test sets the answers; calls are recorded. */
 public class FakeLlmGateway implements LlmGateway {
 
     public Function<VenueContext, PriceListResult> priceList;
@@ -59,7 +59,7 @@ public class FakeLlmGateway implements LlmGateway {
 
     private static <T> T require(T f) {
         if (f == null) {
-            throw new IllegalStateException("Test chưa đặt câu trả lời cho mô hình giả");
+            throw new IllegalStateException("No fake model answer set by the test");
         }
         return f;
     }

@@ -6,7 +6,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 
 import vn.musicbox.shared.exception.ApiException;
 
-/** Lấy mã người dùng đang đăng nhập từ access token (claim {@code sub}). */
+/** Current user id from the access token ({@code sub} claim). */
 public final class CurrentUser {
 
     private CurrentUser() {

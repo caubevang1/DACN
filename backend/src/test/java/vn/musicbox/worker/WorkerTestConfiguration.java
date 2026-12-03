@@ -12,9 +12,8 @@ import vn.musicbox.MutableClock;
 import vn.musicbox.TestcontainersConfiguration;
 
 /**
- * Worker trên PostGIS riêng, kết nối bằng role musicbox_worker thật (Flyway chạy bằng chủ lược đồ),
- * nên test kiểm tra luôn quyền: worker không ghi được dữ liệu chính thức.
- * Mô hình AI, kho tệp, geocoder là bản giả.
+ * Worker on its own PostGIS, connected as the real musicbox_worker role (Flyway runs as owner),
+ * so tests also verify permissions. Model, file store and geocoder are fakes.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class WorkerTestConfiguration {

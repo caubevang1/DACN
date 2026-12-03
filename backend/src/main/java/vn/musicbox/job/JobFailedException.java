@@ -1,9 +1,6 @@
 package vn.musicbox.job;
 
-/**
- * Tác vụ thất bại. {@code retryable = false} khi chạy lại cũng vô ích (thiếu dữ liệu, sai cấu hình):
- * tác vụ chuyển FAILED ngay thay vì thử lại.
- */
+/** Job failure. {@code retryable = false} when retrying cannot help (missing data, bad config): the job fails at once. */
 public class JobFailedException extends RuntimeException {
 
     private final boolean retryable;

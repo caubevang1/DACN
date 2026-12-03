@@ -36,7 +36,7 @@ class AuthFlowTests {
     @Autowired
     JdbcClient jdbc;
 
-    // ---------------------------------------------------------------- đăng ký, đăng nhập
+    // ---------------------------------------------------------------- register, login
 
     @Test
     void registerReturnsAccessTokenAndHttpOnlyRefreshCookie() throws Exception {
@@ -54,7 +54,7 @@ class AuthFlowTests {
 
         String setCookie = res.getHeader(HttpHeaders.SET_COOKIE);
         assertThat(setCookie).contains(RefreshCookie.NAME + "=", "HttpOnly", "SameSite=Strict", "Path=/api/auth");
-        // chỉ lưu mã băm, không lưu token gốc
+        // only the hash is stored, never the raw token
         String raw = cookieValue(res);
         long stored = jdbc.sql("SELECT count(*) FROM refresh_tokens WHERE token_hash = ?")
                 .param(raw).query(Long.class).single();
@@ -113,7 +113,7 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$.email").value(s.email()));
     }
 
-    /** Tiêu chí hoàn thành: đăng nhập, gọi API cần quyền, đăng xuất rồi refresh token cũ bị từ chối. */
+    /** Done criterion: login, call a protected API, logout, then the old refresh token is rejected. */
     @Test
     void refreshRotatesTokenAndLogoutRevokesIt() throws Exception {
         Session s = register(uniqueEmail());
@@ -126,7 +126,7 @@ class AuthFlowTests {
         String newRefresh = cookieValue(refreshed);
         assertThat(newRefresh).isNotEqualTo(s.refresh());
 
-        // token cũ đã bị thay thế: trong thời gian ân hạn chỉ báo "vừa xoay vòng", không đăng xuất mọi nơi
+        // old token was replaced: within the grace period it is only "just rotated", no global logout
         mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, s.refresh())))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("REFRESH_TOKEN_ROTATED"));
@@ -149,7 +149,7 @@ class AuthFlowTests {
         Session s = register(uniqueEmail());
         String newRefresh = cookieValue(mvc.perform(post("/api/auth/refresh")
                 .cookie(new Cookie(RefreshCookie.NAME, s.refresh()))).andReturn().getResponse());
-        // giả lập token cũ bị lấy cắp và dùng lại sau 5 phút
+        // simulate a stolen old token reused 5 minutes later
         jdbc.sql("UPDATE refresh_tokens SET revoked_at = now() - interval '5 minutes' "
                 + "WHERE user_id = (SELECT id FROM users WHERE email = ?) AND revoked_at IS NOT NULL")
                 .param(s.email()).update();
@@ -157,7 +157,7 @@ class AuthFlowTests {
         mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, s.refresh())))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("REFRESH_TOKEN_REUSED"));
-        // phiên hợp lệ mới nhất cũng bị thu hồi
+        // the latest valid session is revoked too
         mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, newRefresh)))
                 .andExpect(status().isUnauthorized());
     }
@@ -169,7 +169,7 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$.code").value("REFRESH_TOKEN_MISSING"));
     }
 
-    // ---------------------------------------------------------------- hồ sơ, mật khẩu
+    // ---------------------------------------------------------------- profile, password
 
     @Test
     void updateProfileIsAudited() throws Exception {
@@ -202,7 +202,7 @@ class AuthFlowTests {
                         .cookie(new Cookie(RefreshCookie.NAME, phone.refresh())))
                 .andExpect(status().isNoContent());
 
-        // thiết bị khác bị đăng xuất, thiết bị đang dùng vẫn làm mới được
+        // other devices are signed out, the current one can still refresh
         mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, laptop.refresh())))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, phone.refresh())))
@@ -220,7 +220,7 @@ class AuthFlowTests {
                 .andExpect(status().isUnauthorized());
     }
 
-    // ---------------------------------------------------------------- phân quyền
+    // ---------------------------------------------------------------- authorization
 
     @Test
     void adminEndpointsNeedAdminRole() throws Exception {
@@ -231,7 +231,7 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         jdbc.sql("UPDATE users SET role = 'ADMIN' WHERE email = ?").param(email).update();
-        Session admin = login(email, PASSWORD);      // vai trò mới có hiệu lực từ token mới
+        Session admin = login(email, PASSWORD);      // a new role takes effect with a new token
         mvc.perform(get("/api/admin/audit-log").header(HttpHeaders.AUTHORIZATION, "Bearer " + admin.access()))
                 .andExpect(status().isOk());
     }
@@ -254,7 +254,7 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$.owner").value(true));
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private record Session(String email, String access, String refresh) {
     }

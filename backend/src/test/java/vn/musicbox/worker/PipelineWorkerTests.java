@@ -36,7 +36,7 @@ import vn.musicbox.llm.LlmResults.RuleItem;
 import vn.musicbox.pricing.dto.PriceDraft;
 import vn.musicbox.pricing.repository.PriceReadRepository;
 
-/** Các bộ xử lý của worker với mô hình AI giả, chạy bằng role musicbox_worker thật. */
+/** Worker handlers with a fake model, running as the real musicbox_worker role. */
 @WorkerIntegrationTest
 class PipelineWorkerTests {
 
@@ -88,7 +88,7 @@ class PipelineWorkerTests {
         clock.reset();
     }
 
-    // ---------------------------------------------------------------- ảnh bảng giá
+    // ---------------------------------------------------------------- price images
 
     @Test
     void priceImageBecomesOneProposalWithRuleWarnings() {
@@ -111,10 +111,10 @@ class PipelineWorkerTests {
         assertThat(p.get("prompt_version")).isEqualTo("extract-price-v1");
         assertThat(((Number) p.get("base_version")).intValue()).isEqualTo(dataVersion(lici));
         assertThat(((Number) p.get("target_id")).longValue()).isEqualTo(prices.activePrice(lici).orElseThrow().id());
-        // 0.9 x 0.6 (có lỗi quy tắc) x 0.9 (đơn vị suy đoán)
+        // 0.9 x 0.6 (rule problems) x 0.9 (guessed unit)
         assertThat(((Number) p.get("confidence")).doubleValue()).isCloseTo(0.49, org.assertj.core.data.Offset.offset(0.001));
         String content = (String) p.get("content");
-        assertThat(JsonPath.<String>read(content, "$.roomTypes[0].name")).isEqualTo("S-Box");   // tên đã có của quán
+        assertThat(JsonPath.<String>read(content, "$.roomTypes[0].name")).isEqualTo("S-Box");   // existing room type name
         assertThat(JsonPath.<List<Integer>>read(content, "$.rules[?(@.start == '09:00')].pricePerHour"))
                 .containsExactly(30000);
         assertThat(JsonPath.<List<Boolean>>read(content, "$.rules[?(@.start == '09:00')].unitGuessed"))
@@ -123,7 +123,7 @@ class PipelineWorkerTests {
         assertThat(JsonPath.<List<String>>read(content, "$.warnings")).singleElement().asString().contains("chồng");
         assertThat(sourceResult(source)).isEqualTo("CHANGED");
 
-        // chạy lại cùng ảnh: không sinh đề xuất trùng
+        // rerunning the same image creates no duplicate
         run(JobTypes.EXTRACT_PRICE, source);
         assertThat(count("SELECT count(*) FROM proposals WHERE source_id = ?", source)).isEqualTo(1);
     }
@@ -161,7 +161,7 @@ class PipelineWorkerTests {
         assertThat(llm.calls).isEmpty();
     }
 
-    // ---------------------------------------------------------------- bài đăng
+    // ---------------------------------------------------------------- posts
 
     @Test
     void postEventWithoutDatesUsesPostDateAndGuessesEnd() {
@@ -183,10 +183,10 @@ class PipelineWorkerTests {
         assertThat(JsonPath.<String>read(content, "$.startDate")).isEqualTo("2026-12-05");
         assertThat(JsonPath.<String>read(content, "$.endDate")).isEqualTo("2027-01-04");
         assertThat(JsonPath.<Boolean>read(content, "$.endGuessed")).isTrue();
-        assertThat(count("SELECT count(*) FROM proposals WHERE source_id = ?", source)).isEqualTo(1);  // bỏ sự kiện đã qua
+        assertThat(count("SELECT count(*) FROM proposals WHERE source_id = ?", source)).isEqualTo(1);  // past event dropped
         assertThat(sourceResult(source)).isEqualTo("CHANGED");
 
-        // bài khác nhắc lại cùng sự kiện: đã có đề xuất chờ duyệt nên không tạo thêm
+        // another post repeating the event: already pending, nothing new
         long again = postSource(lici, "Nhắc lại: giảm 20% khung sáng", "2026-12-06T09:00:00+07:00");
         llm.post = (text, venue) -> new PostResult("EVENT", 0.8, null,
                 List.of(new EventItem("PROMOTION", "Giảm 20% khung sáng", null, "2026-12-05", null)), null);
@@ -217,7 +217,7 @@ class PipelineWorkerTests {
         assertThat(((Number) p.get("confidence")).doubleValue()).isEqualTo(0.85, org.assertj.core.data.Offset.offset(0.001));
     }
 
-    // ---------------------------------------------------------------- địa chỉ
+    // ---------------------------------------------------------------- address
 
     @Test
     void geocodingProposesNormalizedAddressInHanoi() {
@@ -228,7 +228,7 @@ class PipelineWorkerTests {
         run(JobTypes.GEOCODE_VENUE, "venueId", venue);
 
         assertThat(geocoder.queries).containsExactly("12 Ngõ 34 Trần Thái Tông, Phường Dịch Vọng, Quận Cầu Giấy, Hà Nội");
-        assertThat(llm.calls).isEmpty();    // địa chỉ đủ rõ, không cần mô hình
+        assertThat(llm.calls).isEmpty();    // clear address, no model needed
         Map<String, Object> p = proposalOfVenue(venue, "ADDRESS");
         assertThat(p.get("model")).isEqualTo("nominatim");
         String content = (String) p.get("content");
@@ -259,25 +259,25 @@ class PipelineWorkerTests {
         assertThat(count("SELECT count(*) FROM proposals WHERE venue_id = ?", venue)).isZero();
     }
 
-    // ---------------------------------------------------------------- quán trùng
+    // ---------------------------------------------------------------- duplicates
 
     @Test
     void duplicateScanUsesRulesThenModelAndNeverRepeats() {
         String s = suffix();
-        // cùng tên (khác dấu), cách ~50 m, cùng số điện thoại viết khác: gộp theo quy tắc
+        // same name (accents differ), ~50 m apart, same phone written differently: merged by rules
         long a = venue("Karaoke Box Thử Nghiệm " + s, null, null, 21.2000, 105.5000, "0911 222 " + s.substring(0, 3));
         long b = venue("Karaoke Box Thu Nghiem " + s, null, null, 21.2004, 105.5001, "+84911222" + s.substring(0, 3));
-        // tên khác hẳn nhưng trùng số điện thoại: nhờ mô hình
+        // different names but same phone: ask the model
         long c = venue("Sao Đêm " + s, null, null, 21.2500, 105.5500, "0988 777 " + s.substring(0, 3));
         long d = venue("Night Star Music", null, null, 21.2600, 105.5600, "0988777" + s.substring(0, 3));
-        // hai quán khác nhau sát nhau, khác số: bỏ qua, không hỏi mô hình
+        // two different venues side by side, different phones: skipped, no model call
         venue("Alpha Qwz " + s, null, null, 21.3000, 105.6000, null);
         venue("Zeta Karaoke Hjk", null, null, 21.3002, 105.6001, null);
-        // chỉ chung chữ "Music Box" (quán nào cũng có): vẫn là hai quán khác nhau, không hỏi mô hình
+        // only "Music Box" in common (every venue has it): different venues, no model call
         venue("Seoul Music Box", null, null, 21.3500, 105.6500, null);
         venue("Vibing Music Box", null, null, 21.3502, 105.6499, null);
         venue("Lici MusicBox", null, null, 21.3501, 105.6501, null);
-        // tên na ná (chung địa danh), khác số, mô hình bảo trùng: vẫn đề xuất nhưng độ tin cậy bị giới hạn
+        // similar names (shared place name), different phones, model says same: proposed with capped confidence
         long e = venue("Gamma Zone Phùng Khoang", null, null, 21.4000, 105.7000, "0901 000 " + s.substring(0, 3));
         long f = venue("Sing Delta Phùng Khoang", null, null, 21.4001, 105.7001, "0902 000 " + s.substring(0, 3));
         llm.duplicate = (x, y) -> new DuplicateVerdict(x.name().startsWith("Sao Đêm") || y.name().startsWith("Sao Đêm")
@@ -297,7 +297,7 @@ class PipelineWorkerTests {
         assertThat(llm.calls).noneMatch(call -> call.contains("Alpha Qwz") || call.contains("Seoul Music Box"));
         long llmCalls = llm.calls.size();
 
-        // quét lại: không đề xuất trùng, không hỏi lại mô hình cho cặp đã có đề xuất
+        // rescan: no duplicate proposals, no repeat model calls for proposed pairs
         run(JobTypes.SCAN_DUPLICATES, null, null);
         assertThat(count("SELECT count(*) FROM proposals WHERE target_type = 'MERGE' AND venue_id IN (?, ?)",
                 Math.min(a, b), Math.min(c, d))).isEqualTo(2);
@@ -319,7 +319,7 @@ class PipelineWorkerTests {
                 .isZero();
     }
 
-    // ---------------------------------------------------------------- phân quyền
+    // ---------------------------------------------------------------- permissions
 
     @Test
     void workerRoleCannotWriteOfficialDataOrApprove() {
@@ -333,14 +333,14 @@ class PipelineWorkerTests {
                 INSERT INTO proposals (venue_id, target_type, content, model, prompt_version, input_hash)
                 VALUES (?, 'EVENT', '{}', 'fake-model', 'test', ?) RETURNING id""")
                 .params(lici, UUID.randomUUID().toString()).query(Long.class).single();
-        // không ghi được reviewer_id nên CHECK chặn việc tự duyệt
+        // cannot write reviewer_id, so the CHECK blocks self-approval
         assertThatThrownBy(() -> jdbc.sql("UPDATE proposals SET status = 'APPROVED' WHERE id = ?").param(proposal)
                 .update()).isInstanceOf(DataAccessException.class).hasStackTraceContaining("check constraint");
         assertThatThrownBy(() -> jdbc.sql("UPDATE proposals SET reviewer_id = 1 WHERE id = ?").param(proposal)
                 .update()).isInstanceOf(DataAccessException.class).hasStackTraceContaining("permission denied");
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private long imageSource(long venueId, byte[] image) {
         String key = "sources/test/" + UUID.randomUUID() + ".png";

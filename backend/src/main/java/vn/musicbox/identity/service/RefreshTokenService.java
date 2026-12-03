@@ -22,16 +22,14 @@ import vn.musicbox.shared.config.AuthProperties;
 import vn.musicbox.shared.exception.ApiException;
 
 /**
- * Refresh token: chuỗi ngẫu nhiên 256 bit, chỉ lưu mã băm SHA-256.
- * Mỗi lần làm mới, token cũ bị thu hồi và cấp token mới (xoay vòng).
- * Token đã thu hồi bị dùng lại sau {@link #ROTATION_GRACE} được coi là bị đánh cắp:
- * thu hồi mọi phiên của người dùng đó.
+ * Refresh tokens: 256 random bits, stored as SHA-256 hashes, rotated on every refresh.
+ * Reuse of a revoked token after {@link #ROTATION_GRACE} is treated as theft: all sessions of the user are revoked.
  */
 @Service
 @Profile("api")
 public class RefreshTokenService {
 
-    /** Hai tab cùng làm mới một lúc: tab chậm hơn nhận lỗi nhẹ thay vì bị đăng xuất mọi nơi. */
+    /** Two tabs refreshing at once: the slower one gets a soft error instead of a global logout. */
     static final Duration ROTATION_GRACE = Duration.ofSeconds(60);
 
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
@@ -55,7 +53,7 @@ public class RefreshTokenService {
         return new IssuedRefreshToken(saved.getId(), raw);
     }
 
-    /** Đổi token cũ lấy token mới. Ghi nhận thu hồi kể cả khi ném lỗi (noRollbackFor). */
+    /** Rotates the token. Revocation is kept even when an error is thrown (noRollbackFor). */
     @Transactional(noRollbackFor = ApiException.class)
     public Rotation rotate(String raw, String device) {
         RefreshToken current = find(raw)
@@ -69,7 +67,7 @@ public class RefreshTokenService {
                 throw invalid(rotated ? "REFRESH_TOKEN_ROTATED" : "REFRESH_TOKEN_REVOKED");
             }
             int revoked = tokens.revokeAllForUser(current.getUserId(), null, now);
-            log.warn("Refresh token đã thu hồi bị dùng lại: thu hồi {} phiên của người dùng {}",
+            log.warn("Revoked refresh token reused: revoked {} sessions of user {}",
                     revoked, current.getUserId());
             throw invalid("REFRESH_TOKEN_REUSED");
         }
@@ -81,13 +79,13 @@ public class RefreshTokenService {
         return new Rotation(current.getUserId(), next);
     }
 
-    /** Đăng xuất trên thiết bị hiện tại. Token không tồn tại thì bỏ qua. */
+    /** Logs out the current device; unknown tokens are ignored. */
     @Transactional
     public void revoke(String raw) {
         find(raw).ifPresent(t -> t.revoke(OffsetDateTime.now()));
     }
 
-    /** Thu hồi mọi phiên của người dùng, trừ phiên đang dùng (nếu có). */
+    /** Revokes all sessions of the user except the current one (if any). */
     @Transactional
     public int revokeAllExcept(long userId, String keepRaw) {
         Long keepId = find(keepRaw).filter(t -> t.getUserId() == userId).map(RefreshToken::getId).orElse(null);

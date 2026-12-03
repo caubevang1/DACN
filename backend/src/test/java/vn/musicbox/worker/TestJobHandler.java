@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 import vn.musicbox.job.Job;
 import vn.musicbox.job.JobHandler;
 
-/** Loại tác vụ "test" để kiểm tra hàng đợi: hành vi do test đặt. */
+/** "test" job type for queue tests; behavior set by each test. */
 public class TestJobHandler implements JobHandler {
 
     public volatile Consumer<Job> behavior = job -> { };

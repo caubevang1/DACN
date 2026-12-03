@@ -12,7 +12,7 @@ type Props = {
   onPick: (lat: number, lng: number) => void;
 };
 
-/** Bấm lên bản đồ để ghim tọa độ quán. */
+/** Click the map to pin the venue's coordinates. */
 export default function PinMap({ lat, lng, onPick }: Props) {
   const point: [number, number] | null = lat != null && lng != null ? [lat, lng] : null;
   return (
@@ -39,7 +39,7 @@ function ClickToPick({ onPick }: { onPick: Props["onPick"] }) {
   return null;
 }
 
-/** Nhập tay tọa độ thì đưa bản đồ tới điểm đó (giữ mức phóng to hiện tại nếu đủ gần). */
+/** Pans to manually entered coordinates (keeps the zoom when close enough). */
 function FollowPoint({ point }: { point: [number, number] | null }) {
   const map = useMap();
   const lat = point?.[0];

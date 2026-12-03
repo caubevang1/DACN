@@ -5,7 +5,7 @@ type Props = React.InputHTMLAttributes<HTMLInputElement> & {
   hint?: string;
 };
 
-/** Ô nhập có nhãn và dòng báo lỗi riêng của trường. */
+/** Labeled input with its own error line. */
 export default function FormField({ label, name, error, hint, ...input }: Props) {
   const describedBy = error ? `${name}-error` : hint ? `${name}-hint` : undefined;
   return (

@@ -5,13 +5,13 @@ import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 
-/** Dữ liệu trả về của phần tra cứu quán. Giá tính bằng đồng/giờ. */
+/** Venue search response types. Prices in VND per hour. */
 public final class VenueDtos {
 
     private VenueDtos() {
     }
 
-    /** Một quán trong danh sách kết quả tìm kiếm. */
+    /** One venue in search results. */
     public record VenueSummary(
             long id,
             String slug,
@@ -20,10 +20,10 @@ public final class VenueDtos {
             String ward,
             Double lat,
             Double lng,
-            /** Khoảng cách tới điểm tìm (mét), null nếu không tìm theo vị trí */
+            /** Distance to the search point (m); null without a location filter */
             Integer distanceM,
             ChainRef chain,
-            /** Giá thấp/cao nhất trong các khung giá khớp bộ lọc; null nếu quán chưa có bảng giá */
+            /** Min/max price among matching price rules; null when the venue has no price list */
             Integer priceFrom,
             Integer priceTo,
             LocalDate priceConfirmedAt,
@@ -40,7 +40,7 @@ public final class VenueDtos {
     public record WardCount(String ward, long venues) {
     }
 
-    /** Quán đã gộp vào quán khác: frontend chuyển hướng sang {@code redirectTo}. */
+    /** Venue merged into another: the frontend redirects to {@code redirectTo}. */
     public record MergedVenue(String status, String redirectTo) {
     }
 
@@ -48,7 +48,7 @@ public final class VenueDtos {
             long id,
             String slug,
             String name,
-            /** ACTIVE hoặc CLOSED (quán đã ngừng hoạt động vẫn xem được qua đường dẫn cũ) */
+            /** ACTIVE or CLOSED (closed venues stay reachable by their old URL) */
             String status,
             String address,
             String ward,
@@ -62,10 +62,12 @@ public final class VenueDtos {
             List<OpeningHour> openingHours,
             List<RoomTypeView> roomTypes,
             PriceListView priceList,
-            List<EventView> events) {
+            List<EventView> events,
+            /** Already claimed by a verified owner (hides the "claim this venue" link) */
+            boolean hasOwner) {
     }
 
-    /** weekday: 1 = thứ 2 ... 7 = chủ nhật; close <= open nghĩa là qua đêm, 00:00 - 00:00 là mở 24 giờ. */
+    /** weekday: 1 = Monday ... 7 = Sunday; close <= open means overnight, 00:00 - 00:00 means 24 hours. */
     public record OpeningHour(int weekday, LocalTime open, LocalTime close, boolean overnight) {
     }
 
@@ -78,7 +80,7 @@ public final class VenueDtos {
             String origin,
             LocalDate effectiveFrom,
             LocalDate confirmedAt,
-            /** Xác nhận đã quá 90 ngày: hiện nhãn "có thể đã thay đổi" */
+            /** Confirmed more than 90 days ago: show a "may have changed" label */
             boolean stale,
             SourceView source,
             List<PriceGroup> groups) {
@@ -87,11 +89,11 @@ public final class VenueDtos {
     public record SourceView(String kind, String url, OffsetDateTime postedAt, OffsetDateTime collectedAt) {
     }
 
-    /** Các khung giá của một loại phòng. */
+    /** Price rules of one room type. */
     public record PriceGroup(long roomTypeId, String roomType, int minCapacity, int maxCapacity, List<PriceRuleView> rules) {
     }
 
-    /** end <= start nghĩa là qua nửa đêm. */
+    /** end <= start means past midnight. */
     public record PriceRuleView(List<Integer> days, LocalTime start, LocalTime end, int pricePerHour,
             boolean unitGuessed) {
     }

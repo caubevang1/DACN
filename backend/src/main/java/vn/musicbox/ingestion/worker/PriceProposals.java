@@ -23,10 +23,7 @@ import vn.musicbox.pricing.service.PriceRuleChecker;
 import vn.musicbox.pricing.service.PriceRuleChecker.Checked;
 import vn.musicbox.pricing.service.PriceRuleChecker.KnownRoomType;
 
-/**
- * Từ bảng giá mô hình đọc được đến đề xuất PRICE_LIST: kiểm tra bằng quy tắc (lỗi thành cảnh báo, hạ độ tin cậy),
- * so với bảng giá đang hiệu lực (giống hệt thì không có gì mới).
- */
+/** Turns a model-read price list into a PRICE_LIST proposal: rule checks (warnings lower confidence), then diff with the active list (identical = nothing new). */
 @Component
 @Profile("worker")
 public class PriceProposals {

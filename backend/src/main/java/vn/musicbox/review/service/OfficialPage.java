@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Đường dẫn bài đăng có thuộc fanpage chính thức của quán ({@code venue_pages.page_url}) không. */
+/** Whether a post URL belongs to the venue's official fanpage ({@code venue_pages.page_url}). */
 public final class OfficialPage {
 
     private static final Pattern PROFILE_ID = Pattern.compile("[?&]id=(\\d+)");

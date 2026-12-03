@@ -17,10 +17,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import vn.musicbox.venue.dto.AdminVenueDtos;
 
-/**
- * Tra tọa độ bằng Nominatim, giới hạn trong khung Hà Nội. Tuân thủ chính sách dùng dịch vụ công cộng:
- * tối đa một yêu cầu mỗi giây, User-Agent nhận diện ứng dụng (musicbox.geocoding.user-agent).
- */
+/** Nominatim geocoder bounded to Hanoi. Follows the public usage policy: max 1 request/s, app User-Agent (musicbox.geocoding.user-agent). */
 @Component
 @Profile("worker")
 public class NominatimGeocoder implements Geocoder {

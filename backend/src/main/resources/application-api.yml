@@ -1,29 +1,29 @@
-# API Server: nhận mọi yêu cầu từ frontend, là nơi duy nhất ghi dữ liệu chính thức.
+# API server: serves the frontend and is the only writer of official data.
 server:
   port: ${API_PORT:8080}
 
 spring:
   ai:
     model:
-      chat: none                # API Server không gọi mô hình AI, chỉ worker gọi
+      chat: none                # only the worker calls the model
   datasource:
     username: musicbox_api
     password: ${MUSICBOX_API_PASSWORD:api_dev}
   flyway:
     enabled: true
-    # Flyway chạy bằng user chủ sở hữu lược đồ, không dùng role musicbox_api
+    # Flyway runs as the schema owner, not musicbox_api
     user: ${POSTGRES_USER:musicbox}
     password: ${POSTGRES_PASSWORD:musicbox_dev}
     locations: classpath:db/migration
 
 musicbox:
   auth:
-    # Chuỗi base64 >= 32 byte (openssl rand -base64 32). Để trống chỉ được phép ở profile dev.
+    # Base64 string >= 32 bytes (openssl rand -base64 32). May be empty only in the dev profile.
     jwt-secret: ${JWT_SECRET:}
     issuer: musicbox
     access-token-ttl: 15m
     refresh-token-ttl: 30d
-    cookie-secure: true         # chỉ gửi cookie refresh qua HTTPS
+    cookie-secure: true         # send the refresh cookie over HTTPS only
 
 management:
   endpoints:

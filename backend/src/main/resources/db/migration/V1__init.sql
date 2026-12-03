@@ -1,21 +1,21 @@
 -- =====================================================================
--- Hệ thống tra cứu và đặt lịch music box - lược đồ ban đầu (Flyway V1)
--- PostgreSQL 16 + PostGIS 3. 19 bảng.
+-- Music box lookup and booking system: initial schema (Flyway V1)
+-- PostgreSQL 16 + PostGIS 3, 19 tables.
 --
--- Nhóm: tài khoản, dữ liệu chính thức, nguồn và thu thập, xác minh chủ quán,
--- đặt lịch, pipeline AI, thông báo, vận hành.
+-- Groups: accounts, official data, sources, owner verification,
+-- bookings, AI pipeline, notifications, operations.
 --
--- Hai role musicbox_api và musicbox_worker phải tồn tại trước khi chạy
--- (tạo bằng deploy/db/00_roles.sh). Từ đây chỉ đổi lược đồ bằng V2__..., không sửa V1.
+-- Roles musicbox_api and musicbox_worker must exist first (deploy/db/00_roles.sh).
+-- Change the schema only in later migrations (V2__...), never in V1.
 -- =====================================================================
 
-CREATE EXTENSION IF NOT EXISTS postgis;     -- kiểu geography, tìm quán gần
-CREATE EXTENSION IF NOT EXISTS btree_gist;  -- ràng buộc loại trừ có cột "="
-CREATE EXTENSION IF NOT EXISTS pg_trgm;     -- tìm gần đúng theo tên
-CREATE EXTENSION IF NOT EXISTS unaccent;    -- tìm không dấu
+CREATE EXTENSION IF NOT EXISTS postgis;     -- geography type, nearby search
+CREATE EXTENSION IF NOT EXISTS btree_gist;  -- exclusion constraints with "=" columns
+CREATE EXTENSION IF NOT EXISTS pg_trgm;     -- fuzzy name search
+CREATE EXTENSION IF NOT EXISTS unaccent;    -- accent-insensitive search
 
 -- ---------------------------------------------------------------------
--- 1. Tài khoản
+-- 1. Accounts
 -- ---------------------------------------------------------------------
 CREATE TABLE users (
     id                       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -24,9 +24,9 @@ CREATE TABLE users (
     display_name             text        NOT NULL,
     phone                    text,
     role                     text        NOT NULL DEFAULT 'USER'
-                             CHECK (role IN ('USER', 'ADMIN')),    -- chủ quán = sở hữu >= 1 quán
-    telegram_chat_id         bigint UNIQUE,                        -- null nếu chưa liên kết bot
-    telegram_link_code       text UNIQUE,                          -- mã một lần trong t.me/<bot>?start=<mã>
+                             CHECK (role IN ('USER', 'ADMIN')),    -- owner = owns >= 1 venue
+    telegram_chat_id         bigint UNIQUE,                        -- null until the bot is linked
+    telegram_link_code       text UNIQUE,                          -- one-time code in t.me/<bot>?start=<code>
     telegram_link_expires_at timestamptz,
     created_at               timestamptz NOT NULL DEFAULT now(),
     CHECK ((telegram_link_code IS NULL) = (telegram_link_expires_at IS NULL))
@@ -36,42 +36,42 @@ CREATE UNIQUE INDEX users_email_uq ON users (lower(email));
 CREATE TABLE refresh_tokens (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     user_id     bigint      NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    token_hash  text        NOT NULL UNIQUE,               -- chỉ lưu hash, không lưu token gốc
+    token_hash  text        NOT NULL UNIQUE,               -- hash only, never the raw token
     device      text,
     expires_at  timestamptz NOT NULL,
-    revoked_at  timestamptz,                               -- đăng xuất trên thiết bị này
+    revoked_at  timestamptz,                               -- logout on this device
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX refresh_tokens_user_idx ON refresh_tokens (user_id);
 
 -- ---------------------------------------------------------------------
--- 2. Dữ liệu chính thức
+-- 2. Official data
 -- ---------------------------------------------------------------------
 CREATE TABLE chains (
     id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name            text NOT NULL,
     normalized_name text NOT NULL UNIQUE,
-    slug            text NOT NULL UNIQUE                              -- đường dẫn /chains/<slug>
+    slug            text NOT NULL UNIQUE                              -- URL /chains/<slug>
 );
 
 CREATE TABLE venues (
     id                  bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     chain_id            bigint REFERENCES chains (id) ON DELETE SET NULL,
-    owner_id            bigint REFERENCES users (id) ON DELETE SET NULL,   -- null nếu chưa có chủ nhận
+    owner_id            bigint REFERENCES users (id) ON DELETE SET NULL,   -- null until claimed
     name                text   NOT NULL,
-    slug                text   NOT NULL UNIQUE,                            -- đường dẫn /venues/<slug> (SSR)
+    slug                text   NOT NULL UNIQUE,                            -- URL /venues/<slug> (SSR)
     address_raw         text,
     address_norm        text,
-    ward                text,                                              -- tên phường/xã, dùng để lọc theo khu vực
-    ward_code           text,                                              -- mã phường sau sắp xếp 2025
+    ward                text,                                              -- ward name, for area filters
+    ward_code           text,                                              -- ward code after the 2025 reorganization
     location            geography(Point, 4326),
     phone               text,
     status              text   NOT NULL DEFAULT 'ACTIVE'
                         CHECK (status IN ('ACTIVE', 'CLOSED', 'HIDDEN', 'MERGED')),
-    merged_into_id      bigint REFERENCES venues (id),                     -- khi gộp quán trùng
+    merged_into_id      bigint REFERENCES venues (id),                     -- set when merging duplicates
     min_booking_minutes smallint NOT NULL DEFAULT 60
                         CHECK (min_booking_minutes > 0 AND min_booking_minutes % 30 = 0),
-    data_version        int    NOT NULL DEFAULT 1,                         -- tăng mỗi lần dữ liệu quán đổi
+    data_version        int    NOT NULL DEFAULT 1,                         -- bumped on every venue data change
     created_at          timestamptz NOT NULL DEFAULT now(),
     CHECK ((status = 'MERGED') = (merged_into_id IS NOT NULL)),
     CHECK (merged_into_id IS DISTINCT FROM id)
@@ -81,11 +81,11 @@ CREATE INDEX venues_name_trgm     ON venues USING gin (name gin_trgm_ops);
 CREATE INDEX venues_owner_idx     ON venues (owner_id);
 CREATE INDEX venues_chain_idx     ON venues (chain_id);
 
--- close_time <= open_time nghĩa là qua đêm (vd 18h -> 2h); open = close = 00:00 nghĩa là mở 24 giờ
+-- close_time <= open_time means overnight (e.g. 18h -> 2h); open = close = 00:00 means 24 hours
 CREATE TABLE opening_hours (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     venue_id   bigint   NOT NULL REFERENCES venues (id) ON DELETE CASCADE,
-    weekday    smallint NOT NULL CHECK (weekday BETWEEN 1 AND 7),     -- 1 = thứ 2 ... 7 = chủ nhật
+    weekday    smallint NOT NULL CHECK (weekday BETWEEN 1 AND 7),     -- 1 = Monday ... 7 = Sunday
     open_time  time     NOT NULL,
     close_time time     NOT NULL,
     overnight  boolean  GENERATED ALWAYS AS (close_time <= open_time) STORED,
@@ -103,7 +103,7 @@ CREATE TABLE room_types (
 );
 
 -- ---------------------------------------------------------------------
--- 3. Nguồn và thu thập
+-- 3. Sources and collection
 -- ---------------------------------------------------------------------
 CREATE TABLE sources (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -112,9 +112,9 @@ CREATE TABLE sources (
                      CHECK (kind IN ('POST', 'IMAGE', 'GOOGLE_MAPS', 'OWNER', 'ADMIN')),
     channel          text   NOT NULL
                      CHECK (channel IN ('APIFY', 'GRAPH_API', 'OWNER_SUBMIT', 'ADMIN_UPLOAD')),
-    external_post_id text UNIQUE,                                     -- mã bài viết gốc, null với bài dán tay
+    external_post_id text UNIQUE,                                     -- original post id, null for pasted posts
     url              text,
-    file_key         text,                                            -- khóa tệp trong MinIO
+    file_key         text,                                            -- file key in S3
     content_text     text,
     posted_at        timestamptz,
     collected_at     timestamptz NOT NULL DEFAULT now(),
@@ -127,9 +127,9 @@ CREATE TABLE venue_pages (
     venue_id         bigint  NOT NULL UNIQUE REFERENCES venues (id) ON DELETE CASCADE,
     page_url         text    NOT NULL,
     page_id          text UNIQUE,
-    connected        boolean NOT NULL DEFAULT false,                  -- đã kết nối Graph API
-    access_token_enc bytea,                                           -- page token đã mã hóa
-    last_post_at     timestamptz,                                     -- mốc lần thu thập trước
+    connected        boolean NOT NULL DEFAULT false,                  -- connected via Graph API
+    access_token_enc bytea,                                           -- encrypted page token
+    last_post_at     timestamptz,                                     -- last collection checkpoint
     CHECK (NOT connected OR access_token_enc IS NOT NULL)
 );
 
@@ -142,21 +142,21 @@ CREATE TABLE price_lists (
     status         text   NOT NULL DEFAULT 'ACTIVE'
                    CHECK (status IN ('ACTIVE', 'SUPERSEDED')),
     effective_from date   NOT NULL DEFAULT current_date,
-    confirmed_at   date   NOT NULL,                                   -- ngày xác nhận hiển thị cho người dùng
+    confirmed_at   date   NOT NULL,                                   -- confirmation date shown to users
     created_at     timestamptz NOT NULL DEFAULT now()
 );
--- mỗi quán chỉ có một bảng giá đang hiệu lực; bảng cũ chuyển SUPERSEDED, không xóa
+-- one active price list per venue; old ones become SUPERSEDED, never deleted
 CREATE UNIQUE INDEX price_lists_one_active ON price_lists (venue_id) WHERE status = 'ACTIVE';
 
 CREATE TABLE price_rules (
     id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     price_list_id  bigint     NOT NULL REFERENCES price_lists (id) ON DELETE CASCADE,
     room_type_id   bigint     NOT NULL REFERENCES room_types (id),
-    day_group      smallint[] NOT NULL,                                -- {1,2,3,4} = thứ 2 - thứ 5
+    day_group      smallint[] NOT NULL,                                -- {1,2,3,4} = Monday - Thursday
     start_time     time       NOT NULL,
-    end_time       time       NOT NULL,                                -- nhỏ hơn start_time nghĩa là qua nửa đêm
-    price_per_hour integer    NOT NULL CHECK (price_per_hour > 0),     -- đồng
-    unit_guessed   boolean    NOT NULL DEFAULT false,                  -- ảnh chỉ ghi "30K"
+    end_time       time       NOT NULL,                                -- before start_time means past midnight
+    price_per_hour integer    NOT NULL CHECK (price_per_hour > 0),     -- VND
+    unit_guessed   boolean    NOT NULL DEFAULT false,                  -- image only said "30K"
     CHECK (cardinality(day_group) > 0 AND day_group <@ ARRAY[1,2,3,4,5,6,7]::smallint[]),
     CHECK (start_time <> end_time)
 );
@@ -171,31 +171,31 @@ CREATE TABLE events (
     title       text    NOT NULL,
     conditions  text,
     start_date  date    NOT NULL,
-    end_date    date    NOT NULL,                                      -- sau ngày này sự kiện tự ẩn
-    end_guessed boolean NOT NULL DEFAULT false,                        -- bài không ghi ngày kết thúc
+    end_date    date    NOT NULL,                                      -- event auto-hides after this date
+    end_guessed boolean NOT NULL DEFAULT false,                        -- post gave no end date
     CHECK (end_date >= start_date)
 );
 CREATE INDEX events_venue_active_idx ON events (venue_id, end_date);
 
 -- ---------------------------------------------------------------------
--- 4. Xác minh chủ quán
+-- 4. Owner verification
 -- ---------------------------------------------------------------------
 CREATE TABLE owner_claims (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     venue_id     bigint NOT NULL REFERENCES venues (id) ON DELETE CASCADE,
     user_id      bigint NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    evidence_key text   NOT NULL,                                     -- tệp giấy tờ trong MinIO
+    evidence_key text   NOT NULL,                                     -- document file in S3
     status       text   NOT NULL DEFAULT 'PENDING'
                  CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')),
     reviewer_id  bigint REFERENCES users (id),
     reviewed_at  timestamptz,
     created_at   timestamptz NOT NULL DEFAULT now()
 );
--- một người chỉ có một yêu cầu đang chờ cho mỗi quán
+-- one pending claim per user per venue
 CREATE UNIQUE INDEX owner_claims_one_pending ON owner_claims (venue_id, user_id) WHERE status = 'PENDING';
 
 -- ---------------------------------------------------------------------
--- 5. Đặt lịch
+-- 5. Bookings
 -- ---------------------------------------------------------------------
 CREATE TABLE rooms (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -209,16 +209,16 @@ CREATE TABLE rooms (
 CREATE TABLE bookings (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     room_id       bigint    NOT NULL REFERENCES rooms (id),
-    user_id       bigint    REFERENCES users (id),                    -- null với khách đến trực tiếp, khoảng khóa
+    user_id       bigint    REFERENCES users (id),                    -- null for walk-ins and blocked slots
     kind          text      NOT NULL CHECK (kind IN ('ONLINE', 'WALK_IN', 'BLOCK')),
-    period        tstzrange NOT NULL,                                 -- dạng [bắt đầu, kết thúc)
+    period        tstzrange NOT NULL,                                 -- [start, end)
     status        text      NOT NULL DEFAULT 'PENDING'
                   CHECK (status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'COMPLETED')),
     cancel_reason text      CHECK (cancel_reason IN
                   ('CUSTOMER_CANCELLED', 'OWNER_REJECTED', 'OWNER_CANCELLED', 'EXPIRED')),
-    expires_at    timestamptz,                                        -- hạn giữ chỗ 15 phút
+    expires_at    timestamptz,                                        -- 15-minute hold
     price_total   integer   CHECK (price_total >= 0),
-    price_detail  jsonb,                                              -- giá từng phần khi vắt qua hai mức giá
+    price_detail  jsonb,                                              -- per-segment prices when spanning two price windows
     price_list_id bigint    REFERENCES price_lists (id),
     contact_phone text,
     created_at    timestamptz NOT NULL DEFAULT now(),
@@ -227,10 +227,10 @@ CREATE TABLE bookings (
     CHECK ((status = 'CANCELLED') = (cancel_reason IS NOT NULL)),
     CHECK (status <> 'PENDING' OR expires_at IS NOT NULL),
     CHECK (NOT isempty(period) AND lower_inc(period) AND NOT upper_inc(period)),
-    -- lưới 30 phút
+    -- 30-minute grid
     CHECK (extract(epoch FROM lower(period))::bigint % 1800 = 0
        AND extract(epoch FROM upper(period))::bigint % 1800 = 0),
-    -- chống chồng lịch: chỉ đơn còn giữ chỗ mới bị so
+    -- no double booking: only bookings still holding the slot are compared
     CONSTRAINT bookings_no_overlap
         EXCLUDE USING gist (room_id WITH =, period WITH &&)
         WHERE (status IN ('PENDING', 'CONFIRMED'))
@@ -239,7 +239,7 @@ CREATE INDEX bookings_user_idx    ON bookings (user_id, created_at DESC);
 CREATE INDEX bookings_pending_idx ON bookings (expires_at) WHERE status = 'PENDING';
 
 -- ---------------------------------------------------------------------
--- 6. Pipeline AI (đặt trước thông báo vì notifications trỏ tới proposals)
+-- 6. AI pipeline (before notifications, which reference proposals)
 -- ---------------------------------------------------------------------
 CREATE TABLE jobs (
     id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -249,14 +249,14 @@ CREATE TABLE jobs (
                  CHECK (status IN ('PENDING', 'RUNNING', 'DONE', 'FAILED')),
     attempts     smallint NOT NULL DEFAULT 0,
     run_at       timestamptz NOT NULL DEFAULT now(),
-    locked_until timestamptz,                                         -- worker chết thì job được nhặt lại
+    locked_until timestamptz,                                         -- reclaimed if the worker dies
     last_error   text,
     dedup_key    text UNIQUE,                                         -- vd crawl:12:2026-12-09:1
     created_at   timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX jobs_ready_idx ON jobs (run_at) WHERE status IN ('PENDING', 'RUNNING');
 
--- đánh thức worker ngay khi có job mới (worker LISTEN jobs, kèm vòng quét dự phòng 15 giây)
+-- wake the worker on new jobs (worker LISTENs on jobs, with a 15 s fallback poll)
 CREATE FUNCTION jobs_notify() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     PERFORM pg_notify('jobs', NEW.type);
@@ -271,27 +271,27 @@ CREATE TABLE proposals (
     source_id      bigint REFERENCES sources (id),
     venue_id       bigint REFERENCES venues (id) ON DELETE CASCADE,
     target_type    text   NOT NULL,                                   -- PRICE_LIST, EVENT, ADDRESS, MERGE, CHAIN, OPENING_HOURS
-    target_id      bigint,                                            -- bản ghi bị thay đổi, null nếu tạo mới
+    target_id      bigint,                                            -- changed row, null when creating
     content        jsonb  NOT NULL,
     confidence     real   CHECK (confidence BETWEEN 0 AND 1),
     model          text   NOT NULL,
     prompt_version text   NOT NULL,
     input_hash     text   NOT NULL,
-    base_version   int,                                               -- venues.data_version lúc so sánh
+    base_version   int,                                               -- venues.data_version at comparison time
     status         text   NOT NULL DEFAULT 'PENDING'
                    CHECK (status IN ('PENDING', 'AWAITING_OWNER', 'APPROVED', 'REJECTED')),
-    review_note    text,                                              -- lý do từ chối, vd quy tắc 30 ngày
-    reviewer_id    bigint REFERENCES users (id),                      -- quản trị viên hoặc chủ quán
+    review_note    text,                                              -- rejection reason, e.g. the 30-day rule
+    reviewer_id    bigint REFERENCES users (id),                      -- admin or owner
     reviewed_at    timestamptz,
     created_at     timestamptz NOT NULL DEFAULT now(),
     CHECK ((status IN ('APPROVED', 'REJECTED')) = (reviewer_id IS NOT NULL))
 );
--- chạy lại tác vụ không sinh đề xuất trùng
+-- rerunning a job creates no duplicate proposals
 CREATE UNIQUE INDEX proposals_dedup ON proposals (target_type, input_hash, prompt_version);
 CREATE INDEX proposals_queue_idx ON proposals (status, confidence DESC) WHERE status IN ('PENDING', 'AWAITING_OWNER');
 
 -- ---------------------------------------------------------------------
--- 7. Thông báo
+-- 7. Notifications
 -- ---------------------------------------------------------------------
 CREATE TABLE notifications (
     id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -318,7 +318,7 @@ CREATE TABLE push_subscriptions (
 );
 
 -- ---------------------------------------------------------------------
--- 8. Vận hành
+-- 8. Operations
 -- ---------------------------------------------------------------------
 CREATE TABLE audit_log (
     id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -333,28 +333,28 @@ CREATE TABLE audit_log (
 CREATE INDEX audit_log_entity_idx ON audit_log (entity_type, entity_id, created_at DESC);
 
 -- ---------------------------------------------------------------------
--- 9. Phân quyền: worker không ghi được dữ liệu chính thức, kết quả AI luôn phải qua duyệt
+-- 9. Permissions: the worker cannot write official data, AI output always needs review
 -- ---------------------------------------------------------------------
 GRANT USAGE ON SCHEMA public TO musicbox_api, musicbox_worker;
 
--- API Server: đọc ghi toàn bộ dữ liệu nghiệp vụ, là nơi duy nhất duyệt đề xuất
+-- API server: reads/writes all business data, the only place proposals are reviewed
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO musicbox_api;
--- bảng tạo ở các migration sau cũng tự có quyền cho API Server
+-- tables from later migrations are granted to the API server automatically
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
     GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO musicbox_api;
 
--- Worker: chỉ đọc dữ liệu cần để so sánh, chỉ ghi nguồn, đề xuất, tác vụ, thông báo
+-- Worker: reads what it needs for comparison, writes only sources, proposals, jobs, notifications
 GRANT SELECT ON users, venues, chains, room_types, price_lists, price_rules, events,
                 opening_hours, sources, venue_pages, push_subscriptions, rooms, bookings,
                 jobs, proposals, notifications TO musicbox_worker;
 GRANT INSERT ON sources, proposals, notifications TO musicbox_worker;
 GRANT INSERT, UPDATE ON jobs TO musicbox_worker;
--- ghi kết quả xử lý nguồn: CHANGED / NO_NEW_INFO / IRRELEVANT
+-- source processing result: CHANGED / NO_NEW_INFO / IRRELEVANT
 GRANT UPDATE (result) ON sources TO musicbox_worker;
--- chuyển đề xuất AWAITING_OWNER quá 7 ngày sang PENDING; worker không ghi được reviewer_id
--- nên CHECK trên proposals chặn mọi cách tự APPROVED/REJECTED
+-- move AWAITING_OWNER proposals older than 7 days to PENDING; the worker cannot write reviewer_id,
+-- so the CHECK on proposals blocks any self-approval
 GRANT UPDATE (status) ON proposals TO musicbox_worker;
 GRANT UPDATE (channel_status) ON notifications TO musicbox_worker;
 GRANT UPDATE (last_post_at) ON venue_pages TO musicbox_worker;
--- tác vụ định kỳ: hủy đơn chờ quá hạn, chuyển đơn đã qua giờ sang hoàn thành
+-- scheduled jobs: cancel expired holds, complete past bookings
 GRANT UPDATE (status, cancel_reason) ON bookings TO musicbox_worker;

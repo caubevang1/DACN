@@ -26,15 +26,17 @@ import vn.musicbox.shared.storage.FileStorage.StoredFile;
 import vn.musicbox.shared.storage.FileStorage.StoredFileNotFoundException;
 
 /**
- * Quản trị viên đưa nguồn vào pipeline: ảnh bảng giá hoặc bài đăng (dán tay).
- * Tệp lưu vào kho S3 trước; bản ghi {@code sources} và tác vụ xử lý tạo trong cùng một transaction,
- * nếu transaction lỗi thì xóa tệp vừa lưu.
+ * Source intake from admins (price images, pasted posts) and owners (the "send a new post" screen).
+ * The file goes to S3 first; the {@code sources} row and its job are created in one transaction,
+ * and the file is deleted if that transaction fails.
  */
 @Service
 public class SourceAdminService {
 
     public static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
     public static final int MAX_POST_CHARS = 20_000;
+    public static final String ADMIN_CHANNEL = "ADMIN_UPLOAD";
+    public static final String OWNER_CHANNEL = "OWNER_SUBMIT";
     private static final Pattern HTTPS_URL = Pattern.compile("^https://\\S+$");
 
     private final JdbcClient jdbc;
@@ -54,17 +56,17 @@ public class SourceAdminService {
         this.clock = clock;
     }
 
-    /** Ảnh bảng giá: tạo nguồn IMAGE và tác vụ extract_price. */
+    /** Price image: IMAGE source + extract_price job. */
     public SourceCreated uploadImage(long actorId, long venueId, byte[] image, String url, LocalDate postedOn) {
         checkVenue(venueId);
         String mime = imageType(image);
         String checkedUrl = checkUrl(url);
         String key = store(image, mime);
-        return inTransactionOrDelete(key, () -> create(actorId, venueId, "IMAGE", checkedUrl, key, null, postedOn,
-                JobTypes.EXTRACT_PRICE));
+        return inTransactionOrDelete(key, () -> create(actorId, venueId, "IMAGE", ADMIN_CHANNEL, checkedUrl, key, null,
+                postedOn, JobTypes.EXTRACT_PRICE));
     }
 
-    /** Bài đăng (chữ, có thể kèm một ảnh): tạo nguồn POST và tác vụ read_post. */
+    /** Post (text, optionally one image): POST source + read_post job. */
     public SourceCreated createPost(long actorId, long venueId, String text, byte[] image, String url,
             LocalDate postedOn) {
         checkVenue(venueId);
@@ -77,11 +79,42 @@ public class SourceAdminService {
         }
         String checkedUrl = checkUrl(url);
         String key = image == null ? null : store(image, imageType(image));
-        return inTransactionOrDelete(key, () -> create(actorId, venueId, "POST", checkedUrl, key,
+        return inTransactionOrDelete(key, () -> create(actorId, venueId, "POST", ADMIN_CHANNEL, checkedUrl, key,
                 content.isEmpty() ? null : content, postedOn, JobTypes.READ_POST));
     }
 
+    /**
+     * Owner's post (link optional, text and/or image): OWNER source + read_post job. The worker compares it
+     * with current data and the owner confirms the changes. A link alone can't be read yet (no crawler).
+     */
+    public SourceCreated ownerSubmit(long ownerId, long venueId, String text, byte[] image, String url) {
+        checkVenue(venueId);
+        String content = text == null ? "" : text.strip();
+        String checkedUrl = checkUrl(url);
+        if (content.isEmpty() && image == null) {
+            throw ApiException.badRequest(checkedUrl != null ? "SOURCE_LINK_ONLY" : "POST_EMPTY",
+                    checkedUrl != null
+                            ? "Hệ thống chưa đọc được bài chỉ có đường dẫn; hãy gửi kèm ảnh bảng giá hoặc dán nội dung bài"
+                            : "Bài gửi cần có nội dung hoặc ảnh");
+        }
+        if (content.length() > MAX_POST_CHARS) {
+            throw ApiException.badRequest("POST_TOO_LONG", "Bài đăng dài quá " + MAX_POST_CHARS + " ký tự");
+        }
+        String key = image == null ? null : store(image, imageType(image));
+        return inTransactionOrDelete(key, () -> create(ownerId, venueId, "OWNER", OWNER_CHANNEL, checkedUrl, key,
+                content.isEmpty() ? null : content, null, JobTypes.READ_POST));
+    }
+
     public SourcePage list(Long venueId, int limit) {
+        return list(ADMIN_CHANNEL, venueId, limit);
+    }
+
+    /** The owner's submissions for one venue. */
+    public SourcePage listOwner(long venueId, int limit) {
+        return list(OWNER_CHANNEL, venueId, limit);
+    }
+
+    private SourcePage list(String channel, Long venueId, int limit) {
         List<SourceRow> items = jdbc.sql("""
                 SELECT s.id, s.venue_id, v.name AS venue_name, v.slug AS venue_slug, s.kind, s.channel, s.url,
                        s.file_key IS NOT NULL AS has_file, left(s.content_text, 240) AS preview,
@@ -98,10 +131,11 @@ public class SourceAdminService {
                                    WHERE type IN ('extract_price', 'read_post')
                                      AND payload ->> 'sourceId' = s.id::text
                                    ORDER BY id DESC LIMIT 1) j ON true
-                WHERE s.channel = 'ADMIN_UPLOAD' AND (CAST(:venue AS bigint) IS NULL OR s.venue_id = :venue)
+                WHERE s.channel = :channel AND (CAST(:venue AS bigint) IS NULL OR s.venue_id = :venue)
                 ORDER BY s.id DESC
                 LIMIT :limit
                 """)
+                .param("channel", channel)
                 .param("venue", venueId)
                 .param("limit", limit)
                 .query((rs, i) -> new SourceRow(rs.getLong("id"), (Long) rs.getObject("venue_id"),
@@ -116,7 +150,7 @@ public class SourceAdminService {
         return new SourcePage(items);
     }
 
-    /** Ảnh gốc của nguồn (trang duyệt hiển thị cạnh đề xuất). */
+    /** Original source file (shown next to the proposal on the review page). */
     public StoredFile file(long sourceId) {
         String key = jdbc.sql("SELECT file_key FROM sources WHERE id = ?").param(sourceId).query(String.class)
                 .optional()
@@ -128,17 +162,23 @@ public class SourceAdminService {
         }
     }
 
-    private SourceCreated create(long actorId, long venueId, String kind, String url, String fileKey, String text,
-            LocalDate postedOn, String jobType) {
+    /** Venue of a source (for owner access checks). */
+    public java.util.Optional<Long> venueOf(long sourceId) {
+        return jdbc.sql("SELECT venue_id FROM sources WHERE id = ?").param(sourceId).query(Long.class).optional();
+    }
+
+    private SourceCreated create(long actorId, long venueId, String kind, String channel, String url, String fileKey,
+            String text, LocalDate postedOn, String jobType) {
         OffsetDateTime posted = postedOn == null ? null
                 : ZonedDateTime.of(postedOn.atStartOfDay(), clock.getZone()).toOffsetDateTime();
         long sourceId = jdbc.sql("""
                 INSERT INTO sources (venue_id, kind, channel, url, file_key, content_text, posted_at, collected_at)
-                VALUES (:venue, :kind, 'ADMIN_UPLOAD', :url, :file, :text, :posted, :now)
+                VALUES (:venue, :kind, :channel, :url, :file, :text, :posted, :now)
                 RETURNING id
                 """)
                 .param("venue", venueId)
                 .param("kind", kind)
+                .param("channel", channel)
                 .param("url", url)
                 .param("file", fileKey)
                 .param("text", text)
@@ -150,6 +190,7 @@ public class SourceAdminService {
         Map<String, Object> after = new LinkedHashMap<>();
         after.put("venueId", venueId);
         after.put("kind", kind);
+        after.put("channel", channel);
         after.put("fileKey", fileKey);
         after.put("url", url);
         after.put("jobId", jobId);
@@ -165,7 +206,7 @@ public class SourceAdminService {
                 try {
                     storage.delete(key);
                 } catch (RuntimeException ignored) {
-                    // tệp mồ côi chỉ tốn chỗ, không ảnh hưởng dữ liệu
+                    // an orphaned file only wastes space
                 }
             }
             throw e;
@@ -204,8 +245,8 @@ public class SourceAdminService {
         return u;
     }
 
-    /** Nhận diện ảnh theo vài byte đầu (không tin phần mở rộng hay Content-Type của trình duyệt). */
-    static String imageType(byte[] b) {
+    /** Detects the image type from magic bytes (never trusts the extension or browser Content-Type). */
+    public static String imageType(byte[] b) {
         if (b == null || b.length == 0) {
             throw ApiException.badRequest("IMAGE_EMPTY", "Chưa chọn ảnh");
         }

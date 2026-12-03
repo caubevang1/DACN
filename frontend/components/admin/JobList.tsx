@@ -11,7 +11,7 @@ const TABS: { value: JobStatus | "OPEN"; label: string; count: (c: JobPage["coun
   { value: "DONE", label: "Xong", count: () => null },
 ];
 
-/** Tác vụ nền: xem lỗi cuối và chạy lại tác vụ đã hết lượt thử. */
+/** Background jobs: last error and retry for jobs out of attempts. */
 export default function JobList() {
   const { authRequest } = useAuth();
   const [tab, setTab] = useState<JobStatus | "OPEN">("FAILED");

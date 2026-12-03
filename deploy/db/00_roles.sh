@@ -1,7 +1,7 @@
 #!/bin/bash
-# Tạo hai role đăng nhập cho API Server và Worker trước khi Flyway chạy V1.
-# Chạy một lần khi container PostgreSQL khởi tạo dữ liệu lần đầu (docker-entrypoint-initdb.d).
-# Mật khẩu lấy từ biến môi trường, xem .env.example.
+# Creates the API and worker login roles before Flyway runs V1.
+# Runs once when the PostgreSQL container initializes (docker-entrypoint-initdb.d).
+# Passwords come from environment variables, see .env.example.
 set -euo pipefail
 
 : "${MUSICBOX_API_PASSWORD:?Thiếu MUSICBOX_API_PASSWORD}"

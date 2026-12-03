@@ -8,7 +8,7 @@ import type { VenueEditView } from "@/lib/types/admin";
 
 type Result = { id: string; venue?: VenueEditView; error?: string };
 
-/** Tải dữ liệu quán theo id rồi hiện form sửa. */
+/** Loads a venue by id and shows the edit form. */
 export default function EditVenue({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { authRequest } = useAuth();
@@ -30,7 +30,7 @@ export default function EditVenue({ params }: { params: Promise<{ id: string }> 
     <>
       <h1 className="text-2xl font-bold tracking-tight">{result.venue.name}</h1>
       {result.venue.ownerEmail && <p className="-mt-4 text-sm text-zinc-500">Chủ quán: {result.venue.ownerEmail}</p>}
-      {/* key: dữ liệu mới (sau khi lưu ở tab khác) thì dựng lại form */}
+      {/* key: rebuild the form when newer data arrives (e.g. saved in another tab) */}
       <VenueEditor key={`${result.venue.id}-${result.venue.dataVersion}`} venue={result.venue} />
     </>
   );

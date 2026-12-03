@@ -46,7 +46,7 @@ class AdminVenueTests {
         admin = token("admin@example.com");
     }
 
-    // ---------------------------------------------------------------- phân quyền
+    // ---------------------------------------------------------------- authorization
 
     @Test
     void onlyAdminsCanManageVenues() throws Exception {
@@ -60,7 +60,7 @@ class AdminVenueTests {
         mvc.perform(auth(get("/api/admin/chains"))).andExpect(jsonPath("$[*].slug", hasItem("lici")));
     }
 
-    // ---------------------------------------------------------------- tạo, sửa
+    // ---------------------------------------------------------------- create, edit
 
     @Test
     void createGeneratesUniqueSlugAndShowsInSearch() throws Exception {
@@ -96,7 +96,7 @@ class AdminVenueTests {
         long id = createVenue("Quán Sửa " + suffix(), 21.0309, 105.7826);
         String slug = jdbc.sql("SELECT slug FROM venues WHERE id = ?").param(id).query(String.class).single();
 
-        // dời quán ra Hồ Gươm: không còn nằm quanh Cầu Giấy
+        // move the venue to Hoan Kiem Lake: no longer near Cau Giay
         mvc.perform(auth(json(put("/api/admin/venues/" + id), form("Quán Đã Dời", 21.0285, 105.8542, "ACTIVE", 1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dataVersion").value(2))
@@ -106,12 +106,12 @@ class AdminVenueTests {
         mvc.perform(get("/api/venues?lat=21.0285&lng=105.8542&radiusKm=0.5"))
                 .andExpect(jsonPath("$.items[*].slug", hasItem(slug)));
 
-        // gửi lại với phiên bản cũ: bị từ chối
+        // resubmitting with an old version is rejected
         mvc.perform(auth(json(put("/api/admin/venues/" + id), form("Ghi đè", 21.0285, 105.8542, "ACTIVE", 1))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("VENUE_VERSION_CONFLICT"));
 
-        // ẩn quán: biến khỏi tìm kiếm, trang chi tiết 404
+        // hidden venue: gone from search, detail page 404
         mvc.perform(auth(json(put("/api/admin/venues/" + id), form("Quán Đã Dời", 21.0285, 105.8542, "HIDDEN", 2))))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/venues/" + slug)).andExpect(status().isNotFound());
@@ -148,7 +148,7 @@ class AdminVenueTests {
                 .andExpect(jsonPath("$.code").value("VENUE_MERGED"));
     }
 
-    // ---------------------------------------------------------------- nhập CSV
+    // ---------------------------------------------------------------- CSV import
 
     @Test
     void importDryRunReportsWithoutWriting() throws Exception {
@@ -171,7 +171,7 @@ class AdminVenueTests {
                 .andExpect(jsonPath("$.skipped[*].line", org.hamcrest.Matchers.contains(5, 6)));
         assertThat(venueCount()).isEqualTo(before);
 
-        // ghi thật khi tệp còn lỗi: 400, không ghi dòng nào
+        // real import with errors: 400, nothing written
         mvc.perform(csv(csv, false)).andExpect(status().isBadRequest());
         assertThat(venueCount()).isEqualTo(before);
     }
@@ -217,7 +217,7 @@ class AdminVenueTests {
                 .andExpect(jsonPath("$.code").value("CSV_ENCODING"));
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private long createVenue(String name, double lat, double lng) throws Exception {
         String body = mvc.perform(auth(json(post("/api/admin/venues"), """

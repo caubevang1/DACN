@@ -1,6 +1,9 @@
 # Cơ sở dữ liệu
 
-Lược đồ (19 bảng): `backend/src/main/resources/db/migration/V1__init.sql`.
+Lược đồ (20 bảng): `backend/src/main/resources/db/migration/`:
+- `V1__init.sql`: 19 bảng
+- `V2__search.sql`: hàm và chỉ mục tra cứu
+- `V3__owner.sql`: bảng `removal_requests` và vài cột cho luồng chủ quán
 
 ## Chạy trên máy
 
@@ -28,7 +31,7 @@ Mật khẩu ở trên chỉ dùng cho máy phát triển (đổi trong `.env`);
 |---|---|---|
 | `musicbox` | Flyway | chủ sở hữu lược đồ |
 | `musicbox_api` | profile `api` | đọc ghi mọi bảng nghiệp vụ |
-| `musicbox_worker` | profile `worker` | chỉ đọc dữ liệu chính thức; ghi `sources`, `proposals`, `jobs`, `notifications`; cập nhật vài cột (`sources.result`, `proposals.status`, `bookings.status`...) |
+| `musicbox_worker` | profile `worker` | chỉ đọc dữ liệu chính thức; ghi `sources`, `proposals`, `jobs`, `notifications`; cập nhật vài cột (`sources.result`, `proposals.status`, `proposals.reminded_at`, `notifications.channel_status`, `bookings.status`...) |
 
 Worker không ghi được `reviewer_id` nên không thể tự chuyển đề xuất sang `APPROVED`/`REJECTED` (CHECK trên `proposals` chặn).
 
@@ -43,6 +46,32 @@ sources ──(cùng transaction)──► jobs ──LISTEN/NOTIFY──► Wor
 3. Gọi Gemini nằm ngoài transaction; kết quả qua kiểm tra quy tắc (khung giờ chồng nhau, giá thiếu đơn vị "30" → 30.000 đ, thiếu sức chứa) rồi mới thành đề xuất. `input_hash` + `prompt_version` là khóa chống trùng: chạy lại cùng ảnh không sinh đề xuất mới. Bảng giá giống hệt bảng hiện tại → `sources.result = NO_NEW_INFO`.
 4. Duyệt (API Server, một transaction): khóa đề xuất và quán, so `data_version` với bản quản trị viên đã xem, áp dụng, tăng `data_version`, ghi `audit_log`. Bảng giá cũ thành `SUPERSEDED`, bảng mới `ACTIVE` với `origin = AI`, `source_id`, `confirmed_at` = ngày đăng nguồn.
 5. Quy tắc 30 ngày: bảng giá chủ quán đăng hoặc xác nhận trong 30 ngày chỉ bị thay bởi bài mới hơn trên fanpage chính thức của quán (`venue_pages`); nguồn khác bị tự từ chối khi bấm duyệt, lý do ghi ở `review_note`.
+
+### Chủ quán gửi bài và xác nhận
+
+```
+sources (OWNER_SUBMIT) ──► read_post ──► so với dữ liệu hiện tại ─┬─ không khác ──► NO_NEW_INFO + thông báo
+                                                                  └─ có khác ───► proposals (AWAITING_OWNER) + thông báo CHANGES_TO_CONFIRM
+chủ quán xác nhận từng dòng (API Server) ──► price_lists / events (origin OWNER_CONFIRMED)
+```
+
+1. Bài chủ quán gửi lưu với `kind = OWNER`, `channel = OWNER_SUBMIT` và luôn chạy `read_post`, nên đọc được cả bảng giá lẫn sự kiện. Bài chỉ có đường dẫn bị từ chối, vì không đọc được Facebook.
+2. Worker vẫn không ghi được dữ liệu chính thức. Đề xuất để ở `AWAITING_OWNER`, rồi worker ghi một dòng `notifications` và một tác vụ `send_email` trong cùng transaction.
+3. Mỗi lần mở trang xác nhận, API Server so lại đề xuất với bảng giá hiện tại (`PriceDiff`, bằng mã, không dùng mô hình) thành các dòng có khóa ổn định: loại phòng + ngày + giờ.
+4. Chủ quán gửi quyết định cho từng dòng: chấp nhận (có thể sửa giá) hoặc bỏ.
+5. Server khóa quán, so `data_version`; lệch thì trả 409 để trang so lại. Sau đó server áp các quyết định lên dữ liệu **hiện tại** và kiểm tra lại bằng `PriceRuleChecker` trước khi ghi.
+6. Đề xuất được đóng với `reviewer_id` là chủ quán.
+7. Tác vụ định kỳ `owner_follow_up` (mỗi giờ):
+   - Sau 3 ngày chưa xác nhận: ghi `reminded_at` và nhắc chủ quán một lần.
+   - Sau 7 ngày: chuyển đề xuất sang `PENDING` để quản trị viên duyệt. Quy tắc 30 ngày không áp cho bài của chính chủ quán.
+8. Chủ quán sửa trực tiếp ở cổng chủ quán: bảng giá công bố ngay với `origin = OWNER`. Mọi thao tác đều ghi `audit_log`.
+
+Nhận quán (`owner_claims`) và gỡ thông tin (`removal_requests`) đều kèm bằng chứng (ảnh hoặc PDF trong kho S3, chỉ quản trị viên xem được).
+- Duyệt một yêu cầu nhận quán sẽ gán `venues.owner_id` và tự từ chối các yêu cầu khác đang chờ cho cùng quán.
+- Yêu cầu gỡ được xử lý theo phạm vi:
+  - `VENUE`: ẩn quán.
+  - `PRICE_LIST`: bảng giá đang dùng thành `SUPERSEDED`.
+  - `EVENTS`: xóa sự kiện đang và sắp diễn ra.
 
 Tác vụ khác: `geocode_venue` (chuẩn hóa địa chỉ theo quy tắc, ca khó nhờ Gemini, tra tọa độ bằng Nominatim, đề xuất `ADDRESS`), `scan_duplicates` (cặp quán cách nhau dưới 100 m hoặc trùng số điện thoại; tên thương hiệu gần giống → đề xuất `MERGE` theo quy tắc, vùng lửng mới hỏi Gemini).
 

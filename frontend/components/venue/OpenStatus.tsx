@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
 import type { OpeningHour } from "@/lib/types/venue";
 import { hanoiNow, isOpenAt } from "@/lib/venue/format";
 
-/** Cập nhật mỗi phút. Phía server (trang có cache) chưa biết giờ hiện tại nên không hiện gì. */
+/** Updates every minute. Renders nothing on the server (cached pages do not know the current time). */
 function subscribe(callback: () => void) {
   const id = setInterval(callback, 60_000);
   return () => clearInterval(id);

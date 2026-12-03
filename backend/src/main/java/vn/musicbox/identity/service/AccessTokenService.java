@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 import vn.musicbox.identity.entity.User;
 import vn.musicbox.shared.config.AuthProperties;
 
-/** Cấp access token JWT (HS256) sống ngắn: sub = mã người dùng, roles = [USER] hoặc [ADMIN]. */
+/** Issues short-lived HS256 JWT access tokens: sub = user id, roles = [USER] or [ADMIN]. */
 @Service
 @Profile("api")
 public class AccessTokenService {

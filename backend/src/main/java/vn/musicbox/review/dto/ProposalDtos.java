@@ -9,7 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import tools.jackson.databind.JsonNode;
 
-/** Hàng đợi duyệt đề xuất. */
+/** Proposal review queue types. */
 public final class ProposalDtos {
 
     private ProposalDtos() {
@@ -20,7 +20,7 @@ public final class ProposalDtos {
             OffsetDateTime createdAt, OffsetDateTime reviewedAt) {
     }
 
-    /** {@code pending}: số đề xuất chờ duyệt theo loại. */
+    /** {@code pending}: pending count per type. */
     public record ProposalPage(List<ProposalRow> items, long total, int page, int size, Map<String, Long> pending) {
     }
 
@@ -28,15 +28,15 @@ public final class ProposalDtos {
             String phone, String status, int dataVersion, String fanpageUrl, String ownerEmail) {
     }
 
-    /** {@code officialFanpage}: nguồn là bài trên fanpage chính thức của quán. */
+    /** {@code officialFanpage}: the source is a post on the venue's official fanpage. */
     public record SourceBrief(long id, String kind, String channel, String url, String contentText,
             OffsetDateTime postedAt, OffsetDateTime collectedAt, boolean hasFile, boolean officialFanpage) {
     }
 
     /**
-     * Đề xuất kèm dữ liệu hiện tại để so sánh. {@code current} cùng dạng với {@code content} (PRICE_LIST, ADDRESS),
-     * {@code {"events": [...]}} (EVENT) hoặc {@code {"keep": ..., "merge": ...}} (MERGE).
-     * {@code guard}: lý do quy tắc 30 ngày sẽ từ chối nếu duyệt; {@code stale}: dữ liệu quán đã đổi sau khi tạo đề xuất.
+     * Proposal plus current data for comparison. {@code current} matches {@code content} (PRICE_LIST, ADDRESS),
+     * or is {@code {"events": [...]}} (EVENT) / {@code {"keep": ..., "merge": ...}} (MERGE).
+     * {@code guard}: why the 30-day rule would reject it; {@code stale}: venue changed since the proposal was made.
      */
     public record ProposalDetail(long id, String type, String status, Double confidence, String model,
             String promptVersion, Integer baseVersion, OffsetDateTime createdAt, String reviewNote,
@@ -44,10 +44,7 @@ public final class ProposalDtos {
             JsonNode current, List<String> problems, String guard, boolean stale) {
     }
 
-    /**
-     * {@code venueVersion}: data_version của quán mà quản trị viên đã xem khi so sánh (chống ghi đè thay đổi mới hơn).
-     * {@code content}: nội dung đã sửa; bỏ trống là duyệt nguyên đề xuất.
-     */
+    /** {@code venueVersion}: venue data_version the admin compared against (prevents overwriting newer edits). {@code content}: edited content; omit to approve as is. */
     public record ApproveRequest(@NotNull(message = "Thiếu phiên bản dữ liệu quán") Integer venueVersion,
             JsonNode content) {
     }
@@ -55,7 +52,7 @@ public final class ProposalDtos {
     public record RejectRequest(@NotBlank(message = "Cần ghi lý do từ chối") @Size(max = 500) String note) {
     }
 
-    /** {@code createdId}: bảng giá, sự kiện vừa tạo (null với ADDRESS, MERGE). */
+    /** {@code createdId}: new price list or event (null for ADDRESS, MERGE). */
     public record ReviewResult(long id, String status, Long createdId) {
     }
 }

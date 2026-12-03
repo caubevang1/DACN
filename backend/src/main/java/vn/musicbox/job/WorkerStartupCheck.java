@@ -8,10 +8,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
-/**
- * Khi worker khởi động, kiểm tra nó đang dùng role không ghi được dữ liệu chính thức.
- * Nếu cấu hình nhầm sang role có quyền ghi, worker dừng ngay thay vì chạy tiếp.
- */
+/** Fails fast if the worker connects with a role that can write official data. */
 @Component
 @Profile("worker")
 class WorkerStartupCheck implements ApplicationRunner {
@@ -30,10 +27,10 @@ class WorkerStartupCheck implements ApplicationRunner {
         boolean canWriteOfficial = jdbc.sql("SELECT has_table_privilege('price_lists', 'INSERT')")
                 .query(Boolean.class).single();
         if (canWriteOfficial) {
-            throw new IllegalStateException("Worker đang dùng role '" + user
-                    + "' có quyền ghi dữ liệu chính thức; phải dùng musicbox_worker");
+            throw new IllegalStateException("Worker role '" + user
+                    + "' can write official data; use musicbox_worker");
         }
         long venues = jdbc.sql("SELECT count(*) FROM venues").query(Long.class).single();
-        log.info("Worker sẵn sàng: role {}, đọc được {} quán, không có quyền ghi dữ liệu chính thức", user, venues);
+        log.info("Worker ready: role {}, {} venues readable, no write access to official data", user, venues);
     }
 }

@@ -16,7 +16,7 @@ const SOURCE_LABEL: Record<string, string> = {
   ADMIN: "Quản trị viên",
 };
 
-/** Bảng giá theo loại phòng; luôn kèm nguồn và ngày xác nhận. */
+/** Price table by room type, always with source and confirmation date. */
 export default function PriceTable({ priceList }: { priceList: PriceList }) {
   const { source } = priceList;
   return (

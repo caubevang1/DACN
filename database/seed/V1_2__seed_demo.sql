@@ -1,6 +1,6 @@
 -- =====================================================================
--- Dữ liệu demo (giả): tài khoản, một quán mẫu có chủ, phòng, bảng giá, một đơn.
--- Chỉ nạp ở môi trường dev. Mật khẩu của cả ba tài khoản: matkhau123
+-- Demo data (fake): accounts, one owned demo venue, rooms, prices, one booking.
+-- Dev only. Password for all three accounts: matkhau123
 -- =====================================================================
 
 INSERT INTO users (email, password_hash, display_name, phone, role) VALUES
@@ -8,14 +8,14 @@ INSERT INTO users (email, password_hash, display_name, phone, role) VALUES
   ('chuquan@example.com', '$2a$10$H5WN18gEG6j7NLy.VSacyem64KOW73t4FV2Y1BUGYPrQ93E71Pr8O', 'Chủ quán mẫu',  '0900000001', 'USER'),
   ('khach@example.com',   '$2a$10$H5WN18gEG6j7NLy.VSacyem64KOW73t4FV2Y1BUGYPrQ93E71Pr8O', 'Khách mẫu',     '0900000002', 'USER');
 
--- Quán mẫu (tên, địa chỉ giả) do chuquan@example.com sở hữu
+-- Demo venue (fake name and address) owned by chuquan@example.com
 INSERT INTO venues (owner_id, name, slug, address_norm, ward, location, phone)
 SELECT id, 'Music Box Mẫu - Cầu Giấy', 'music-box-mau-cau-giay',
        'Số 1 Ngõ 1 Dịch Vọng Hậu, Phường Cầu Giấy, Hà Nội', 'Cầu Giấy',
        ST_SetSRID(ST_MakePoint(105.7826, 21.0309), 4326)::geography, '0900000001'
 FROM users WHERE email = 'chuquan@example.com';
 
--- Mở 09:00 - 02:00 hằng ngày (qua đêm)
+-- Open 09:00 - 02:00 daily (overnight)
 INSERT INTO opening_hours (venue_id, weekday, open_time, close_time)
 SELECT v.id, d, '09:00', '02:00'
 FROM venues v, generate_series(1, 7) AS d
@@ -42,7 +42,7 @@ SELECT v.id, s.id, 'OWNER', '2026-12-01', '2026-12-01'
 FROM venues v JOIN sources s ON s.venue_id = v.id
 WHERE v.slug = 'music-box-mau-cau-giay';
 
--- 18:00 - 02:00 qua nửa đêm (end_time < start_time)
+-- 18:00 - 02:00 past midnight (end_time < start_time)
 INSERT INTO price_rules (price_list_id, room_type_id, day_group, start_time, end_time, price_per_hour)
 SELECT pl.id, rt.id, t.days::smallint[], t.s::time, t.e::time, t.price
 FROM venues v
@@ -60,7 +60,7 @@ JOIN (VALUES
 JOIN room_types rt ON rt.venue_id = v.id AND rt.name = t.type
 WHERE v.slug = 'music-box-mau-cau-giay';
 
--- Một đơn đã xác nhận: Phòng 1, 19:00 - 21:00 ngày mai (giờ Việt Nam)
+-- One confirmed booking: Room 1, 19:00 - 21:00 tomorrow (Vietnam time)
 INSERT INTO bookings (room_id, user_id, kind, period, status, price_total, price_detail, price_list_id, contact_phone)
 SELECT r.id, u.id, 'ONLINE',
        tstzrange((current_date + 1 + time '19:00') AT TIME ZONE 'Asia/Ho_Chi_Minh',
@@ -75,12 +75,12 @@ JOIN users u ON u.email = 'khach@example.com'
 WHERE v.slug = 'music-box-mau-cau-giay' AND r.name = 'Phòng 1';
 
 -- ---------------------------------------------------------------------
--- Thử nhanh trong Adminer/psql:
--- 1) Đặt trùng giờ cùng phòng -> lỗi 23P01 (exclusion_violation)
+-- Quick checks in Adminer/psql:
+-- 1) Overlapping booking in the same room -> error 23P01 (exclusion_violation)
 -- INSERT INTO bookings (room_id, user_id, kind, period, status, expires_at)
 -- SELECT room_id, user_id, 'ONLINE', tstzrange(lower(period) + interval '1 hour', upper(period) + interval '1 hour'),
 --        'PENDING', now() + interval '15 minutes' FROM bookings LIMIT 1;
 --
--- 2) Đơn nối tiếp ngay sau -> hợp lệ vì khoảng dạng [)
+-- 2) Back-to-back booking -> valid because ranges are [)
 -- INSERT INTO bookings (room_id, kind, period, status)
 -- SELECT room_id, 'WALK_IN', tstzrange(upper(period), upper(period) + interval '1 hour'), 'CONFIRMED' FROM bookings LIMIT 1;

@@ -1,4 +1,4 @@
-/** Kiểu dữ liệu trang quản trị quán (backend: vn.musicbox.venue.dto.AdminVenueDtos). */
+/** Venue admin types (backend: vn.musicbox.venue.dto.AdminVenueDtos). */
 
 export type VenueStatus = "ACTIVE" | "HIDDEN" | "CLOSED" | "MERGED";
 
@@ -57,7 +57,7 @@ export type ImportReport = {
   errors: { line: number; message: string }[];
 };
 
-/** Khung tọa độ Hà Nội, khớp với kiểm tra ở backend. */
+/** Hanoi bounding box, same as the backend check. */
 export const HANOI_BOUNDS = { latMin: 20.5, latMax: 21.4, lngMin: 105.2, lngMax: 106.1 };
 
 export const STATUS_LABEL: Record<VenueStatus, string> = {

@@ -6,10 +6,7 @@ import java.util.Map;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 
-/**
- * Lỗi nghiệp vụ trả về cho client. {@code code} là mã ổn định để frontend xử lý,
- * {@code message} là câu tiếng Việt hiển thị cho người dùng.
- */
+/** Business error returned to the client: {@code code} is stable for the frontend, {@code message} is Vietnamese text for users. */
 public class ApiException extends RuntimeException {
 
     private final HttpStatus status;
@@ -31,7 +28,7 @@ public class ApiException extends RuntimeException {
         return code;
     }
 
-    /** Header gửi kèm phản hồi lỗi, ví dụ Set-Cookie để xóa cookie hỏng. */
+    /** Extra response headers, e.g. Set-Cookie to clear a bad cookie. */
     public HttpHeaders headers() {
         return headers;
     }
@@ -41,7 +38,7 @@ public class ApiException extends RuntimeException {
         return this;
     }
 
-    /** Thuộc tính thêm trong ProblemDetail, ví dụ {@code problems}: danh sách lỗi quy tắc của bảng giá. */
+    /** Extra ProblemDetail properties, e.g. {@code problems}: price rule violations. */
     public Map<String, Object> properties() {
         return properties;
     }

@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { ImportReport } from "@/lib/types/admin";
 
-/** Nhập quán từ CSV: xem trước (chạy thử) rồi mới ghi. */
+/** CSV venue import: preview (dry run) before writing. */
 export default function VenueImport({ onImported }: { onImported: () => void }) {
   const { authRequest } = useAuth();
   const [file, setFile] = useState<File | null>(null);

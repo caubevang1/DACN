@@ -22,9 +22,9 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
 /**
- * Vòng lặp worker: {@code concurrency} luồng ảo nhận việc tới khi hết rồi ngủ.
- * Một kết nối riêng LISTEN kênh {@code jobs} (trigger jobs_notify) để đánh thức ngay khi có việc mới;
- * nếu lỡ thông báo (mất kết nối, việc hẹn giờ thử lại) thì vòng quét dự phòng mỗi {@code poll-interval}.
+ * Worker loop: {@code concurrency} virtual threads drain due jobs, then sleep.
+ * A dedicated connection LISTENs on {@code jobs} for instant wake-ups; a fallback poll every
+ * {@code poll-interval} catches missed notifications (reconnects, scheduled retries).
  */
 @Component
 @Profile("worker")
@@ -57,7 +57,7 @@ public class JobWorker implements SmartLifecycle {
         for (int i = 1; i <= props.concurrency(); i++) {
             threads.add(Thread.ofVirtual().name("jobs-worker-" + i).start(this::work));
         }
-        log.info("Worker nhận tác vụ: {} luồng, quét dự phòng mỗi {}", props.concurrency(), props.pollInterval());
+        log.info("Worker started: {} threads, fallback poll every {}", props.concurrency(), props.pollInterval());
     }
 
     @Override
@@ -78,7 +78,7 @@ public class JobWorker implements SmartLifecycle {
             try {
                 runner.runPending();
             } catch (RuntimeException e) {
-                log.warn("Lỗi khi nhận tác vụ", e);   // thường là mất kết nối cơ sở dữ liệu; thử lại ở lượt sau
+                log.warn("Failed to claim a job", e);   // usually a lost database connection; retry next round
             }
             lock.lock();
             try {
@@ -111,7 +111,7 @@ public class JobWorker implements SmartLifecycle {
                 try (Statement st = conn.createStatement()) {
                     st.execute("LISTEN jobs");
                 }
-                signal();   // vừa (kết nối lại): quét một lượt phòng lỡ việc trong lúc mất kết nối
+                signal();   // just reconnected: poll once in case jobs arrived meanwhile
                 PGConnection pg = conn.unwrap(PGConnection.class);
                 while (running) {
                     PGNotification[] notes = pg.getNotifications((int) props.pollInterval().toMillis());
@@ -123,7 +123,7 @@ public class JobWorker implements SmartLifecycle {
                 if (!running) {
                     return;
                 }
-                log.warn("Mất kết nối LISTEN jobs, thử lại sau 5 giây: {}", e.getMessage());
+                log.warn("LISTEN jobs connection lost, retrying in 5 s: {}", e.getMessage());
                 try {
                     Thread.sleep(5_000);
                 } catch (InterruptedException ie) {

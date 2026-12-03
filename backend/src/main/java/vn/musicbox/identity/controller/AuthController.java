@@ -21,10 +21,7 @@ import vn.musicbox.identity.service.AccountService.Session;
 import vn.musicbox.shared.exception.ApiException;
 import vn.musicbox.shared.security.CurrentUser;
 
-/**
- * Đăng ký, đăng nhập, làm mới token, đăng xuất.
- * Access token trả trong body; refresh token đặt trong cookie HttpOnly {@value RefreshCookie#NAME}.
- */
+/** Register, login, token refresh, logout. Access token in the body; refresh token in an HttpOnly cookie ({@value RefreshCookie#NAME}). */
 @RestController
 @RequestMapping("/api/auth")
 @Profile("api")
@@ -60,8 +57,7 @@ public class AuthController {
         try {
             return withCookie(HttpStatus.OK, accounts.refresh(refreshToken, device));
         } catch (ApiException e) {
-            // token hỏng hoặc bị thu hồi: xóa cookie để trình duyệt không gửi lại;
-            // riêng trường hợp tab khác vừa làm mới thì giữ cookie mới của tab đó
+            // Bad or revoked token: clear the cookie, unless another tab just rotated it
             if ("REFRESH_TOKEN_ROTATED".equals(e.code())) {
                 throw e;
             }
@@ -69,10 +65,7 @@ public class AuthController {
         }
     }
 
-    /**
-     * Đổi mật khẩu (cần access token). Đặt dưới /api/auth để nhận được cookie refresh:
-     * giữ phiên hiện tại, thu hồi mọi phiên trên thiết bị khác.
-     */
+    /** Change password. Lives under /api/auth to receive the refresh cookie: keeps this session, revokes all others. */
     @PostMapping("/password")
     public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest req,
             @CookieValue(value = RefreshCookie.NAME, required = false) String refreshToken) {

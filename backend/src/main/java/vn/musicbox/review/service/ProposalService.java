@@ -22,11 +22,9 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.NullNode;
 import vn.musicbox.ingestion.geo.GeoMath;
 import vn.musicbox.pricing.dto.PriceDraft;
-import vn.musicbox.pricing.dto.PriceDraft.RuleDraft;
 import vn.musicbox.pricing.repository.PriceReadRepository;
 import vn.musicbox.pricing.repository.PriceReadRepository.ActivePrice;
 import vn.musicbox.pricing.service.PriceRuleChecker;
-import vn.musicbox.pricing.service.PriceRuleChecker.Checked;
 import vn.musicbox.review.dto.ProposalDtos.ApproveRequest;
 import vn.musicbox.review.dto.ProposalDtos.ProposalDetail;
 import vn.musicbox.review.dto.ProposalDtos.ProposalPage;
@@ -35,43 +33,41 @@ import vn.musicbox.review.dto.ProposalDtos.SourceBrief;
 import vn.musicbox.review.dto.ProposalDtos.VenueBrief;
 import vn.musicbox.review.repository.ProposalRepository;
 import vn.musicbox.review.repository.ProposalRepository.ProposalRecord;
+import vn.musicbox.review.service.OfficialWriter.EventDraft;
+import vn.musicbox.review.service.OfficialWriter.PublishedPrice;
 import vn.musicbox.shared.audit.AuditService;
 import vn.musicbox.shared.exception.ApiException;
 
 /**
- * Duyệt đề xuất: mỗi lần duyệt là một transaction (khóa đề xuất và quán, kiểm tra phiên bản dữ liệu quán,
- * ghi dữ liệu chính thức, tăng {@code data_version}, ghi audit_log).
- * Quy tắc 30 ngày: bảng giá chủ quán đăng hoặc xác nhận trong 30 ngày không bị đề xuất từ nguồn khác ghi đè,
- * trừ bài mới hơn trên fanpage chính thức của quán; vi phạm thì đề xuất bị từ chối kèm lý do.
+ * Proposal review. Each approval is one transaction: lock proposal and venue, check the venue version,
+ * write official data, bump {@code data_version}, audit.
+ * 30-day rule: owner prices posted or confirmed within 30 days are not overwritten by other sources,
+ * except a newer post on the venue's official fanpage; otherwise the proposal is rejected with a reason.
  */
 @Service
 public class ProposalService {
 
     public static final int OWNER_PROTECTION_DAYS = 30;
     private static final Set<String> OWNER_ORIGINS = Set.of("OWNER", "OWNER_CONFIRMED");
-    private static final Set<String> EVENT_TYPES = Set.of("PROMOTION", "TEMP_CLOSED", "HOURS_CHANGE", "OPENING", "OTHER");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private final ProposalRepository repo;
     private final PriceReadRepository prices;
+    private final OfficialWriter writer;
     private final AuditService audit;
     private final JsonMapper json;
     private final TransactionTemplate tx;
     private final Clock clock;
 
-    public ProposalService(ProposalRepository repo, PriceReadRepository prices, AuditService audit, JsonMapper json,
-            TransactionTemplate tx, Clock clock) {
+    public ProposalService(ProposalRepository repo, PriceReadRepository prices, OfficialWriter writer,
+            AuditService audit, JsonMapper json, TransactionTemplate tx, Clock clock) {
         this.repo = repo;
         this.prices = prices;
+        this.writer = writer;
         this.audit = audit;
         this.json = json;
         this.tx = tx;
         this.clock = clock;
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    record EventDraft(String type, String title, String conditions, LocalDate startDate, LocalDate endDate,
-            Boolean endGuessed) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -192,51 +188,23 @@ public class ProposalService {
         });
     }
 
-    // ------------------------------------------------------------------ áp dụng
+    // ------------------------------------------------------------------ apply
 
     private long applyPriceList(ProposalRecord p, VenueBrief venue, SourceBrief source, PriceDraft draft,
             Map<String, Object> after) {
-        Checked checked = PriceRuleChecker.check(draft, prices.roomTypes(venue.id()));
-        if (!checked.ok()) {
-            throw ApiException.badRequest("PRICE_DRAFT_INVALID", "Bảng giá còn lỗi, sửa trước khi duyệt")
-                    .withProperty("problems", checked.problems());
-        }
-        PriceDraft d = checked.draft();
-        Map<String, Long> typeIds = repo.upsertRoomTypes(venue.id(), d.roomTypes());
-        Optional<Long> old = repo.supersedeActive(venue.id());
         LocalDate confirmed = source != null && source.postedAt() != null
                 ? source.postedAt().atZoneSameInstant(clock.getZone()).toLocalDate()
                 : LocalDate.now(clock);
-        LocalDate effective = d.effectiveFrom() != null ? d.effectiveFrom() : confirmed;
-        long listId = repo.insertPriceList(venue.id(), p.sourceId(), "AI", effective, confirmed);
-        for (RuleDraft r : d.rules()) {
-            repo.insertRule(listId, typeIds.get(PriceRuleChecker.key(r.roomType())), r.days(),
-                    PriceRuleChecker.parseTime(r.start()), PriceRuleChecker.parseTime(r.end()), r.pricePerHour(),
-                    Boolean.TRUE.equals(r.unitGuessed()));
-        }
-        repo.bumpVenue(venue.id());
-        after.put("priceListId", listId);
-        after.put("supersededPriceListId", old.orElse(null));
-        after.put("rules", d.rules().size());
+        PublishedPrice published = writer.publishPriceList(venue.id(), p.sourceId(), "AI", draft, confirmed);
+        after.put("priceListId", published.priceListId());
+        after.put("supersededPriceListId", published.supersededId());
+        after.put("rules", published.rules());
         after.put("confirmedAt", confirmed);
-        return listId;
+        return published.priceListId();
     }
 
     private long applyEvent(ProposalRecord p, VenueBrief venue, EventDraft e, Map<String, Object> after) {
-        String type = e.type() == null ? "" : e.type().trim().toUpperCase();
-        if (!EVENT_TYPES.contains(type)) {
-            throw ApiException.badRequest("EVENT_INVALID", "Loại sự kiện không hợp lệ");
-        }
-        if (e.title() == null || e.title().isBlank() || e.title().length() > 300) {
-            throw ApiException.badRequest("EVENT_INVALID", "Sự kiện cần tiêu đề (tối đa 300 ký tự)");
-        }
-        if (e.startDate() == null || e.endDate() == null || e.endDate().isBefore(e.startDate())) {
-            throw ApiException.badRequest("EVENT_INVALID", "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu");
-        }
-        String conditions = e.conditions() == null || e.conditions().isBlank() ? null : e.conditions().strip();
-        long eventId = repo.insertEvent(venue.id(), p.sourceId(), type, e.title().strip(), conditions, e.startDate(),
-                e.endDate(), Boolean.TRUE.equals(e.endGuessed()));
-        repo.bumpVenue(venue.id());
+        long eventId = writer.publishEvent(venue.id(), p.sourceId(), e);
         after.put("eventId", eventId);
         return eventId;
     }
@@ -274,13 +242,16 @@ public class ProposalService {
         after.put("mergeId", merge.id());
     }
 
-    // ------------------------------------------------------------------ quy tắc 30 ngày
+    // ------------------------------------------------------------------ 30-day rule
 
-    /** Lý do từ chối theo quy tắc 30 ngày, hoặc null nếu được ghi đè. */
+    /** Rejection reason under the 30-day rule, or null if overwriting is allowed. */
     private String ownerGuard(VenueBrief venue, SourceBrief source) {
         Optional<ActivePrice> current = prices.activePrice(venue.id());
         if (current.isEmpty() || !OWNER_ORIGINS.contains(current.get().origin())) {
             return null;
+        }
+        if (source != null && "OWNER_SUBMIT".equals(source.channel())) {
+            return null;    // the owner's own post, moved to the admin queue after 7 days
         }
         LocalDate confirmed = current.get().confirmedAt();
         LocalDate today = LocalDate.now(clock);
@@ -302,7 +273,7 @@ public class ProposalService {
         return null;
     }
 
-    // ------------------------------------------------------------------ tiện ích
+    // ------------------------------------------------------------------ helpers
 
     private ProposalRecord lockOpen(long id) {
         ProposalRecord p = repo.find(id, true).orElseThrow(ProposalService::notFound);

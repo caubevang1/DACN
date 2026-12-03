@@ -8,7 +8,7 @@ import vn.musicbox.identity.entity.User;
 
 public interface UserRepository extends JpaRepository<User, Long> {
 
-    /** Email không phân biệt hoa thường (chỉ mục users_email_uq trên lower(email)). */
+    /** Case-insensitive email (unique index users_email_uq on lower(email)). */
     Optional<User> findByEmailIgnoreCase(String email);
 
     boolean existsByEmailIgnoreCase(String email);

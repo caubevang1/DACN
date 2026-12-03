@@ -29,7 +29,7 @@ export function formatTimeRange(start: string, end: string): string {
   return `${hhmm(start)} – ${hhmm(end)}`;
 }
 
-/** [1,2,3,4] -> "T2 – T5"; [6,7] -> "T7, CN"; đủ 7 ngày -> "Cả tuần" */
+/** [1,2,3,4] -> "T2 – T5"; [6,7] -> "T7, CN"; all 7 days -> "Cả tuần" */
 export function formatDays(days: number[]): string {
   const sorted = [...days].sort((a, b) => a - b);
   if (sorted.length === 7) return "Cả tuần";
@@ -38,11 +38,7 @@ export function formatDays(days: number[]): string {
   return sorted.map((d) => WEEKDAY_SHORT[d]).join(", ");
 }
 
-/** "2026-10-12" -> "12/10/2026" */
-/**
- * "2026-12-05" -> "05/12/2026". Mốc thời gian đầy đủ ("2026-12-04T17:00:00Z") được đổi sang ngày theo giờ Hà Nội
- * trước, không cắt chuỗi: 00:00 ngày 05/12 giờ Hà Nội là 17:00 ngày 04/12 giờ UTC.
- */
+/** "2026-12-05" -> "05/12/2026". Timestamps are converted to the Hanoi date first (Hanoi midnight is 17:00 UTC the day before). */
 export function formatDate(iso: string): string {
   const day =
     iso.length <= 10 ? iso : new Date(iso).toLocaleDateString("en-CA", { timeZone: TIME_ZONE }); // en-CA: yyyy-MM-dd
@@ -55,7 +51,7 @@ export function formatDistance(m: number | null): string | null {
   return m < 1000 ? `${m} m` : `${(m / 1000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })} km`;
 }
 
-/** Thứ (1–7) và số phút trong ngày theo giờ Hà Nội. */
+/** Weekday (1–7) and minute of day in Hanoi time. */
 export function hanoiNow(date = new Date()): { weekday: number; minutes: number } {
   const parts = new Intl.DateTimeFormat("en-GB", {
     timeZone: TIME_ZONE,
@@ -73,7 +69,7 @@ function toMinutes(time: string): number {
   return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 }
 
-/** Cùng quy tắc với hàm venue_open_at trong cơ sở dữ liệu. */
+/** Same rule as venue_open_at in the database. */
 export function isOpenAt(hours: OpeningHour[], weekday: number, minutes: number): boolean {
   const yesterday = weekday === 1 ? 7 : weekday - 1;
   return hours.some((h) => {
@@ -84,7 +80,7 @@ export function isOpenAt(hours: OpeningHour[], weekday: number, minutes: number)
   });
 }
 
-/** Giờ mở cửa của một ngày để hiển thị: "09:00 – 02:00", "Mở 24 giờ", "Đóng cửa". */
+/** Opening hours of one day for display: "09:00 – 02:00", "Mở 24 giờ", "Đóng cửa". */
 export function hoursOfDay(hours: OpeningHour[], weekday: number): string {
   const rows = hours.filter((h) => h.weekday === weekday);
   if (rows.length === 0) return "Đóng cửa";

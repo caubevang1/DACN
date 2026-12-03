@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
-/** Nút tạo một tác vụ nền (chuẩn hóa địa chỉ, quét quán trùng); kết quả xem ở trang Đề xuất. */
+/** Button that enqueues a background job (geocoding, duplicate scan); results show up under Proposals. */
 export default function JobTrigger({ path, label, done, className }: { path: string; label: string; done: string; className?: string }) {
   const { authRequest } = useAuth();
   const [state, setState] = useState<{ tone: "ok" | "error"; text: string } | null>(null);

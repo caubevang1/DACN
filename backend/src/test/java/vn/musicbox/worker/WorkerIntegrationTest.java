@@ -11,7 +11,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 import vn.musicbox.TestcontainersConfiguration;
 
-/** Test tích hợp profile worker; các lớp test dùng chung một context và một container. */
+/** Worker-profile integration tests; classes share one context and container. */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Import(WorkerTestConfiguration.class)
@@ -21,7 +21,7 @@ import vn.musicbox.TestcontainersConfiguration;
         "spring.flyway.password=" + TestcontainersConfiguration.OWNER_PASSWORD,
         "spring.flyway.locations=classpath:db/migration,filesystem:../database/seed",
         "spring.ai.model.chat=none",
-        "musicbox.worker.enabled=false"     // test tự gọi JobRunner.runPending()
+        "musicbox.worker.enabled=false"     // tests call JobRunner.runPending() themselves
 })
 @ActiveProfiles("worker")
 public @interface WorkerIntegrationTest {

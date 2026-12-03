@@ -18,14 +18,14 @@ import vn.musicbox.pricing.dto.PriceDraft.RuleDraft;
 import vn.musicbox.venue.service.Slugs;
 
 /**
- * Kiểm tra bảng giá bằng quy tắc, không cần AI:
+ * Rule-based price list checks, no AI:
  * <ul>
- * <li>giá dương; giá dưới 1.000 coi là viết tắt nghìn đồng ("30" thành 30.000) và gắn cờ đơn vị suy đoán;</li>
- * <li>ngày trong 1..7, giờ đúng dạng, giờ bắt đầu khác giờ kết thúc;</li>
- * <li>các khung giờ của cùng loại phòng không chồng nhau (xét cả khung qua nửa đêm, và đêm chủ nhật sang thứ 2);</li>
- * <li>mọi loại phòng có sức chứa (lấy từ dữ liệu quán nếu đã có).</li>
+ * <li>positive prices; under 1,000 means thousands ("30" = 30,000) and is flagged as a guessed unit;</li>
+ * <li>days 1..7, valid times, start != end;</li>
+ * <li>no overlapping windows per room type (including past midnight and Sunday night into Monday);</li>
+ * <li>every room type has a capacity (taken from venue data when known).</li>
  * </ul>
- * Worker ghi các lỗi thành cảnh báo trong đề xuất; lúc duyệt thì còn lỗi là không cho ghi.
+ * The worker stores problems as warnings; approval refuses drafts that still have problems.
  */
 public final class PriceRuleChecker {
 
@@ -37,7 +37,7 @@ public final class PriceRuleChecker {
     private PriceRuleChecker() {
     }
 
-    /** Sức chứa đã có của quán, khóa là tên chuẩn hóa ({@link #key}). */
+    /** Known capacities keyed by normalized name ({@link #key}). */
     public record KnownRoomType(String name, int minCapacity, int maxCapacity) {
     }
 
@@ -54,7 +54,7 @@ public final class PriceRuleChecker {
     public static Checked check(PriceDraft input, Map<String, KnownRoomType> known) {
         List<String> problems = new ArrayList<>();
 
-        // loại phòng: gộp theo tên chuẩn hóa, dùng tên và sức chứa đã có nếu trùng
+        // room types: merge by normalized name, reuse known names and capacities
         Map<String, RoomTypeDraft> types = new LinkedHashMap<>();
         for (RoomTypeDraft t : input.roomTypes()) {
             if (t == null || t.name() == null || t.name().isBlank()) {
@@ -101,7 +101,7 @@ public final class PriceRuleChecker {
             if (price == null || price <= 0) {
                 problems.add(label + ": giá phải lớn hơn 0");
             } else if (price < 1000) {
-                price = price * 1000;       // "30" trên ảnh: hiểu là 30.000 đồng
+                price = price * 1000;       // "30" on the image means 30,000 VND
                 guessed = true;
             }
             rules.add(new RuleDraft(type.name(), List.copyOf(days), format(start, r.start()), format(end, r.end()),
@@ -120,7 +120,7 @@ public final class PriceRuleChecker {
         }
         problems.addAll(overlaps(rules));
 
-        // chỉ giữ loại phòng có dòng giá
+        // keep only room types that have rules
         Set<String> used = rules.stream().map(r -> key(r.roomType())).collect(Collectors.toSet());
         List<RoomTypeDraft> usedTypes = types.entrySet().stream().filter(e -> used.contains(e.getKey()))
                 .map(Map.Entry::getValue).toList();
@@ -132,7 +132,7 @@ public final class PriceRuleChecker {
         return new Checked(draft, List.copyOf(problems));
     }
 
-    /** Hai bảng giá có cùng nội dung không (bỏ qua thứ tự dòng, ghi chú, ngày hiệu lực). */
+    /** Same content (ignores rule order, notes and effective date). */
     public static boolean sameRules(PriceDraft a, PriceDraft b) {
         return signature(a).equals(signature(b));
     }
@@ -154,7 +154,7 @@ public final class PriceRuleChecker {
         return new RoomTypeDraft(k.name(), min != null ? min : k.minCapacity(), max != null ? max : k.maxCapacity());
     }
 
-    /** Khung giờ chồng nhau trên trục một tuần (phút tính từ 00:00 thứ 2), khung qua đêm chủ nhật quay về thứ 2. */
+    /** Overlap on a weekly timeline (minutes from Monday 00:00); Sunday overnight wraps to Monday. */
     private static List<String> overlaps(List<RuleDraft> rules) {
         record Span(int from, int to, RuleDraft rule, int day) {
         }
@@ -184,7 +184,7 @@ public final class PriceRuleChecker {
         Set<String> seen = new TreeSet<>();
         for (List<Span> spans : byType.values()) {
             spans.sort(Comparator.comparingInt(Span::from));
-            Span reach = null;      // khung kéo dài xa nhất tính tới hiện tại
+            Span reach = null;      // furthest-reaching window so far
             for (Span cur : spans) {
                 if (reach != null && cur.from() < reach.to() && reach.rule() != cur.rule()) {
                     String msg = reach.rule().roomType() + ": khung " + describe(reach.rule(), reach.day())
@@ -205,7 +205,7 @@ public final class PriceRuleChecker {
         return DAY_LABEL[day] + " " + r.start() + "–" + r.end();
     }
 
-    /** Nhận "18:00", "9:30", "18h", "18h30", "18", "24:00" (= 00:00). */
+    /** Accepts "18:00", "9:30", "18h", "18h30", "18", "24:00" (= 00:00). */
     public static LocalTime parseTime(String text) {
         if (text == null) {
             return null;

@@ -8,10 +8,12 @@ const LINKS = [
   { href: "/admin/venues", label: "Quán" },
   { href: "/admin/sources", label: "Nguồn" },
   { href: "/admin/proposals", label: "Đề xuất" },
+  { href: "/admin/claims", label: "Nhận quán" },
+  { href: "/admin/removals", label: "Yêu cầu gỡ" },
   { href: "/admin/jobs", label: "Tác vụ" },
 ];
 
-/** Thanh điều hướng các trang quản trị (chỉ hiện với quản trị viên). */
+/** Admin section navigation (admins only). */
 export default function AdminNav() {
   const { user } = useAuth();
   const pathname = usePathname();

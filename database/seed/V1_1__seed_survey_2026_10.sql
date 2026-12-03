@@ -1,19 +1,19 @@
 -- =====================================================================
--- Dữ liệu khảo sát tháng 10/2026, đọc thủ công từ Google Maps và fanpage công khai.
--- CHỈ DÙNG ĐỂ PHÁT TRIỂN VÀ KIỂM THỬ, không xuất bản khi chưa được quán xác nhận.
--- Chỉ nạp ở môi trường dev (Flyway location filesystem:../database/seed).
--- Sinh từ bản cũ seed_survey_2026_10.sql bằng script chuyển đổi; sửa trực tiếp tệp này từ nay.
+-- October 2026 survey data, read by hand from Google Maps and public fanpages.
+-- DEVELOPMENT AND TESTING ONLY; do not publish without venue confirmation.
+-- Loaded only in dev (Flyway location filesystem:../database/seed).
+-- Generated from the old seed_survey_2026_10.sql by a conversion script; edit this file directly from now on.
 --
--- Quy ước chuyển đổi:
+-- Conversion rules:
 --   brand -> chains; venue.district -> venues.ward; facebook_url -> venue_pages
---   category 'uncertain' -> status HIDDEN (chưa chắc là music box)
---   opening_hours jsonb -> bảng opening_hours; '24:00' -> 00:00; 00:00-00:00 = mở 24 giờ
---   price_rule -> sources + price_lists (origin ADMIN) + price_rules; end_time NULL -> giờ đóng cửa
---   venue_event -> sources + events; bài không ghi ngày: start = ngày thu thập, end = +30 ngày (end_guessed)
---   merge_candidate đã quyết định -> venues.status MERGED + audit_log
+--   category 'uncertain' -> status HIDDEN (not sure it is a music box)
+--   opening_hours jsonb -> opening_hours table; '24:00' -> 00:00; 00:00-00:00 = 24 hours
+--   price_rule -> sources + price_lists (origin ADMIN) + price_rules; end_time NULL -> closing time
+--   venue_event -> sources + events; undated posts: start = collection date, end = +30 days (end_guessed)
+--   decided merge_candidate -> venues.status MERGED + audit_log
 -- =====================================================================
 
--- Chuỗi
+-- Chains
 INSERT INTO chains (name, normalized_name, slug) VALUES
   ('Lici Music Box', 'lici music box', 'lici'),
   ('Playik', 'playik', 'playik'),
@@ -25,7 +25,7 @@ INSERT INTO chains (name, normalized_name, slug) VALUES
   ('Muzic Box', 'muzic box', 'muzic-box'),
   ('MOODI', 'moodi', 'moodi');
 
--- Quán (68)
+-- Venues (68)
 INSERT INTO venues (chain_id, name, slug, address_raw, ward, location, phone, status) VALUES
   ((SELECT id FROM chains WHERE slug = 'h-zone'), 'H-Zone Music Box Hồ Tùng Mậu', 'h-zone-music-box-ho-tung-mau', '324 Đ. Hồ Tùng Mậu, Phú Diễn, Hà Nội, Việt Nam', 'Phú Diễn',
    ST_SetSRID(ST_MakePoint(105.7645269, 21.040861), 4326)::geography, '+84 352 666 368', 'ACTIVE'),
@@ -164,7 +164,7 @@ INSERT INTO venues (chain_id, name, slug, address_raw, ward, location, phone, st
   ((SELECT id FROM chains WHERE slug = 'zspace'), 'ZSpace Lê Đức Thọ', 'zspace-le-duc-tho', 'Tòa Báo Gia Đình Việt Nam, 02 Đ. Lê Đức Thọ, Từ Liêm, Hà Nội, Việt Nam', 'Từ Liêm',
    ST_SetSRID(ST_MakePoint(105.7704738, 21.0361316), 4326)::geography, '+84 1900 3281', 'CLOSED');
 
--- Fanpage của quán
+-- Venue fanpages
 INSERT INTO venue_pages (venue_id, page_url)
 SELECT v.id, t.page_url FROM venues v JOIN (VALUES
   ('h-zone-music-box-ho-tung-mau', 'https://www.facebook.com/HZone.Musicbox'),
@@ -200,7 +200,7 @@ SELECT v.id, t.page_url FROM venues v JOIN (VALUES
   ('zspace-le-duc-tho', 'https://www.facebook.com/ZSpacevietnam')
 ) AS t (slug, page_url) USING (slug);
 
--- Giờ mở cửa: mỗi dòng là (quán, các thứ trong tuần, giờ mở, giờ đóng)
+-- Opening hours: (venue, weekdays, open, close) per row
 INSERT INTO opening_hours (venue_id, weekday, open_time, close_time)
 SELECT v.id, d, t.open_time::time, t.close_time::time
 FROM venues v JOIN (VALUES
@@ -277,15 +277,15 @@ FROM venues v JOIN (VALUES
   ('akang-recording-mai-dich', '{1,2,3,4,5,6,7}', '10:00', '02:00')
 ) AS t (slug, days, open_time, close_time) USING (slug)
 CROSS JOIN LATERAL unnest(t.days::smallint[]) AS d;
--- Chưa nhập giờ (nguồn ghi giờ khác nhau theo ngày nhưng không rõ ngày nào):
---   moodi-music-box-long-bien: 11:00–01:00 | 10:00–01:00 (khác nhau theo ngày, chưa ghi rõ ngày nào)
---   meca-recording: 13:00–00:00 | 10:00–00:00 (khác nhau theo ngày, chưa ghi rõ ngày nào)
---   zspace-music-box-nguyen-van-loc: 12:00–01:00 | 09:00–01:00 (khác nhau theo ngày, chưa ghi rõ ngày nào)
---   zspace-viet-nam: 12:00–00:00 | 09:00–00:00 (khác nhau theo ngày, chưa ghi rõ ngày nào)
---   zspace-nguyen-chi-thanh: 12:00–01:00 | 09:00–01:00 (khác nhau theo ngày, chưa ghi rõ ngày nào)
--- Không có thông tin giờ mở cửa: silk-sonic-music-box-nintendo-game, funny-box, aileex-music-box-photobooth, harmony-music-box, muzic-box-trau-quy-music-box-nong-nghiep, lici-music-box-thai-ha-lici-hyperlab, man-mat-music-box-dang-van-ngu, man-mat-station-cs2, zspace-le-duc-tho
+-- Hours not entered (sources give different hours per day without saying which day):
+--   moodi-music-box-long-bien: 11:00–01:00 | 10:00–01:00
+--   meca-recording: 13:00–00:00 | 10:00–00:00
+--   zspace-music-box-nguyen-van-loc: 12:00–01:00 | 09:00–01:00
+--   zspace-viet-nam: 12:00–00:00 | 09:00–00:00
+--   zspace-nguyen-chi-thanh: 12:00–01:00 | 09:00–01:00
+-- No opening hours known: silk-sonic-music-box-nintendo-game, funny-box, aileex-music-box-photobooth, harmony-music-box, muzic-box-trau-quy-music-box-nong-nghiep, lici-music-box-thai-ha-lici-hyperlab, man-mat-music-box-dang-van-ngu, man-mat-station-cs2, zspace-le-duc-tho
 
--- Bản ghi trùng: gộp vào quán chính, không xóa
+-- Duplicates: merged into the main venue, not deleted
 UPDATE venues
 SET status = 'MERGED', merged_into_id = (SELECT id FROM venues WHERE slug = 'man-mat-station-music-box')
 WHERE slug = 'man-mat-station-cs2';
@@ -298,7 +298,7 @@ SELECT NULL, 'MERGE_VENUE', 'venue', b.id,
 FROM venues a, venues b
 WHERE a.slug = 'man-mat-station-music-box' AND b.slug = 'man-mat-station-cs2';
 
--- Bảng giá tri ân của Lici (153 Trần Đại Nghĩa), áp dụng từ 2/1/2026, đọc tay từ ảnh trên fanpage
+-- Lici (153 Trần Đại Nghĩa) loyalty price list, from 2/1/2026, read by hand from a fanpage image
 INSERT INTO room_types (venue_id, name, min_capacity, max_capacity)
 SELECT v.id, t.name, t.min_c, t.max_c
 FROM venues v, (VALUES ('S-Box', 1, 2), ('M-Box', 3, 4), ('L-Box', 5, 7)) AS t (name, min_c, max_c)
@@ -314,7 +314,7 @@ SELECT v.id, s.id, 'ADMIN', '2026-01-02', '2026-10-12'
 FROM venues v JOIN sources s ON s.venue_id = v.id AND s.kind = 'IMAGE'
 WHERE v.slug = 'lici-music-box';
 
--- Quán đóng cửa lúc 00:00 nên "từ 18h" lưu thành 18:00 - 00:00
+-- The venue closes at 00:00, so "from 18h" is stored as 18:00 - 00:00
 INSERT INTO price_rules (price_list_id, room_type_id, day_group, start_time, end_time, price_per_hour)
 SELECT pl.id, rt.id, t.days::smallint[], t.s::time, t.e::time, t.price
 FROM venues v
@@ -336,7 +336,7 @@ JOIN (VALUES
 JOIN room_types rt ON rt.venue_id = v.id AND rt.name = t.room
 WHERE v.slug = 'lici-music-box';
 
--- Sự kiện đọc được từ fanpage (mỗi sự kiện trỏ tới một nguồn)
+-- Events read from fanpages (each event points to a source)
 WITH ev (slug, type, title, start_date, end_date, end_guessed) AS (VALUES
   ('man-mat-music-box-cau-giay', 'PROMOTION',
    'Đồng giá mọi hạng phòng chỉ từ 35K/giờ (theo fanpage chuỗi, không rõ ngày đăng)',

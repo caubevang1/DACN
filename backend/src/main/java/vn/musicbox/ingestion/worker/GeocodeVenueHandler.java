@@ -21,18 +21,15 @@ import vn.musicbox.llm.LlmGateway;
 import vn.musicbox.llm.LlmResults.AddressResult;
 import vn.musicbox.llm.Prompts;
 
-/**
- * Chuẩn hóa địa chỉ (quy tắc, ca khó nhờ mô hình) rồi tra tọa độ, kiểm tra nằm trong Hà Nội và khớp phường.
- * Kết quả là đề xuất ADDRESS chờ duyệt. Payload: {@code {"venueId": ...}}.
- */
+/** Normalizes the address (rules, model for hard cases), geocodes it, checks Hanoi and ward, and proposes ADDRESS. Payload: {@code {"venueId": ...}}. */
 @Component
 @Profile("worker")
 public class GeocodeVenueHandler implements JobHandler {
 
     public static final String RULES_VERSION = "address-rules-v1";
-    /** Dưới mức này coi như tọa độ không đổi. */
+    /** Below this distance the location counts as unchanged. */
     static final double SAME_PLACE_METERS = 30;
-    /** Tọa độ mới lệch xa tọa độ đang có: có thể OpenStreetMap thiếu số nhà, người duyệt cần xem bản đồ kỹ. */
+    /** Large move from the current point: OSM may lack the house number, so the reviewer should check the map. */
     static final double FAR_MOVE_METERS = 300;
 
     private static final Logger log = LoggerFactory.getLogger(GeocodeVenueHandler.class);
@@ -52,7 +49,7 @@ public class GeocodeVenueHandler implements JobHandler {
         return JobTypes.GEOCODE_VENUE;
     }
 
-    /** Nội dung đề xuất ADDRESS. {@code movedMeters} = -1 khi quán chưa có tọa độ. */
+    /** ADDRESS proposal content. {@code movedMeters} = -1 when the venue had no coordinates. */
     public record AddressContent(String address, double lat, double lng, String ward, boolean wardMatched,
             boolean approximate, long movedMeters, String displayName, String previousAddress) {
     }
@@ -83,7 +80,7 @@ public class GeocodeVenueHandler implements JobHandler {
                     confidence = PriceProposals.clamp(r.confidence()) * 0.85;
                 }
             } catch (RuntimeException e) {
-                log.warn("Không nhờ được mô hình chuẩn hóa địa chỉ quán #{}, dùng kết quả theo quy tắc: {}",
+                log.warn("Model address normalization failed for venue #{}, using rule-based result: {}",
                         venue.id(), e.getMessage());
             }
         }
@@ -115,7 +112,7 @@ public class GeocodeVenueHandler implements JobHandler {
             confidence *= 0.7;
         }
         if (address.equals(venue.addressNorm()) && moved >= 0 && moved < SAME_PLACE_METERS) {
-            return;     // không có gì mới
+            return;     // nothing new
         }
         double lat = Math.round(point.lat() * 1e6) / 1e6;
         double lng = Math.round(point.lng() * 1e6) / 1e6;

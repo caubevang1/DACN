@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Trạng thái API Server và kết nối cơ sở dữ liệu, dùng cho frontend và kiểm tra khi triển khai. */
+/** API and database health, for the frontend and deployment checks. */
 @RestController
 @RequestMapping("/api")
 public class HealthController {

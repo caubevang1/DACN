@@ -1,4 +1,4 @@
-/** Kiểu dữ liệu pipeline: nguồn, đề xuất, tác vụ (backend: ingestion, review, job). */
+/** Pipeline types: sources, proposals, jobs (backend: ingestion, review, job). */
 
 import { formatDate as formatVenueDate, TIME_ZONE } from "@/lib/venue/format";
 
@@ -201,6 +201,8 @@ export const JOB_TYPE_LABEL: Record<string, string> = {
   read_post: "Đọc bài đăng",
   geocode_venue: "Chuẩn hóa địa chỉ",
   scan_duplicates: "Quét quán trùng",
+  send_email: "Gửi email thông báo",
+  owner_follow_up: "Nhắc chủ quán, chuyển đề xuất quá hạn",
 };
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
@@ -216,7 +218,7 @@ export const SOURCE_RESULT_LABEL: Record<string, string> = {
   IRRELEVANT: "Không liên quan",
 };
 
-/** "2026-12-05T21:00:00+07:00" -> "05/12/2026 21:00" theo giờ Hà Nội. */
+/** "2026-12-05T21:00:00+07:00" -> "05/12/2026 21:00" in Hanoi time. */
 export function formatDateTime(iso: string | null): string {
   if (!iso) return "—";
   return new Date(iso).toLocaleString("vi-VN", {
@@ -229,7 +231,7 @@ export function formatDateTime(iso: string | null): string {
   });
 }
 
-/** Giờ:phút theo giờ Hà Nội. */
+/** HH:mm in Hanoi time. */
 export function formatTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("vi-VN", { timeZone: TIME_ZONE, hour: "2-digit", minute: "2-digit" });
 }

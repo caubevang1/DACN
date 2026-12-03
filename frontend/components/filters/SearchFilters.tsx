@@ -12,7 +12,7 @@ type Props = {
 const inputClass =
   "w-full rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-900 dark:border-zinc-700 dark:focus:border-zinc-100";
 
-/** Các khóa bộ lọc lưu trên URL. Giá nhập theo nghìn đồng, URL lưu theo đồng. */
+/** Filter keys stored in the URL. Prices are entered in thousands, stored in VND. */
 const FILTER_KEYS = ["q", "ward", "people", "minPrice", "maxPrice", "date", "from", "to", "openNow", "sort"];
 
 export default function SearchFilters({ params, wards, onApply }: Props) {

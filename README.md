@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất); các chức năng nghiệp vụ khác đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất), chủ quán (nhận quán, cổng chủ quán, gửi bài mới và xác nhận từng thay đổi, yêu cầu gỡ thông tin, thông báo trong ứng dụng và email, PWA nhận chia sẻ trên Android); đặt phòng đang được xây dựng.
 
 ## Tính năng
 
@@ -17,13 +17,14 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 - Nhận quán bằng giấy tờ xác minh
 - Quản lý thông tin, giờ mở cửa, phòng và bảng giá
 - Xác nhận hoặc từ chối đơn, ghi khách đến trực tiếp, khóa khung giờ
-- Nhận thông báo tức thì qua Web Push hoặc Telegram
-- Gửi bài đăng mới; hệ thống tự trích xuất thay đổi để chủ quán xác nhận
+- Nhận thông báo trong ứng dụng và qua email (Web Push, Telegram sẽ bổ sung)
+- Gửi bài đăng mới (hoặc chia sẻ thẳng từ ứng dụng Facebook trên Android); hệ thống tự trích xuất thay đổi để chủ quán xác nhận từng dòng
+- Yêu cầu gỡ thông tin về quán
 
 **Quản trị viên**
 - Nhập nguồn dữ liệu (ảnh bảng giá, bài đăng, danh sách quán)
 - Duyệt đề xuất do AI sinh ra, xem cạnh nguồn gốc
-- Duyệt yêu cầu nhận quán, theo dõi và chạy lại tác vụ lỗi
+- Duyệt yêu cầu nhận quán và yêu cầu gỡ thông tin, theo dõi và chạy lại tác vụ lỗi
 
 ## Điểm kỹ thuật chính
 
@@ -104,7 +105,7 @@ Quy ước:
 
 ## Chạy trên máy
 
-Docker chỉ chạy hạ tầng (cơ sở dữ liệu, kho S3, Adminer); backend và frontend chạy trực tiếp trên máy để tự nạp lại khi sửa mã.
+Docker chỉ chạy hạ tầng (cơ sở dữ liệu, kho S3, Adminer, Mailpit); backend và frontend chạy trực tiếp trên máy để tự nạp lại khi sửa mã.
 
 Yêu cầu: Docker Desktop, JDK 21, Node.js 22.
 
@@ -123,7 +124,9 @@ docker compose up -d
 ```
 
 Lần chạy đầu, API Server dùng Flyway tạo lược đồ; profile `dev` nạp thêm dữ liệu mẫu ở `database/seed`.
-Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`.
+Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`. Để chạy dev chỉ cần điền `GEMINI_API_KEY` (nên đặt thêm `JWT_SECRET`); các biến khác trong `.env.example` đã có giá trị mặc định hoặc chưa dùng tới.
+
+**Đổi nhà cung cấp mô hình:** các handler chỉ gọi `LlmGateway`; `SpringAiLlmGateway` lo phần chung (prompt, ảnh, đọc JSON), phần riêng của nhà cung cấp nằm trong một lớp `LlmProvider` (hiện có `GeminiProvider`). Thêm nhà cung cấp khác (OpenAI, Anthropic...) = thêm starter Spring AI tương ứng vào `pom.xml`, viết một lớp `LlmProvider` trong `llm/provider`, rồi đặt `LLM_PROVIDER` (ví dụ `openai`).
 Trên Windows dùng `mvnw.cmd` nếu chạy bằng PowerShell hoặc CMD.
 
 **3. Frontend** (thư mục `frontend`)
@@ -141,10 +144,29 @@ npm run dev
 | PostgreSQL | `localhost:5433` (user `musicbox`, mật khẩu `musicbox_dev`) |
 | Adminer | http://localhost:8081 |
 | S3 API | http://localhost:8333 |
+| Mailpit (hộp thư thử) | http://localhost:8025, SMTP `localhost:1025` |
 
 Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
 
 **Thử pipeline AI:** đăng nhập `admin@example.com`, vào **Quản trị → Nguồn**, chọn quán, tải lên một ảnh bảng giá. Vài giây sau (khoảng 8–10 giây với Gemini Flash) nguồn hiện "Có thông tin mới" kèm nút **Duyệt**. Trang duyệt đặt ảnh gốc cạnh bảng giá đề xuất, tô màu khung giá mới hoặc đổi giá; sửa được trước khi duyệt. Duyệt xong, trang quán hiện giá mới kèm nguồn và ngày đăng. Trang **Tác vụ** liệt kê tác vụ lỗi và cho chạy lại.
+
+**Thử luồng chủ quán:**
+- Đăng nhập `chuquan@example.com` (đã là chủ quán mẫu), vào **Quán của tôi**:
+  - sửa thông tin, giờ mở cửa (hỗ trợ khung qua đêm và mở 24 giờ), phòng và bảng giá. Lưu là công bố ngay với xuất xứ "chủ quán nhập".
+  - **Gửi bài mới**: dán nội dung bài hoặc tải ảnh bảng giá. Worker đọc bài rồi so với dữ liệu đang hiển thị.
+    - Không có gì mới: chủ quán nhận thông báo, không phải làm gì thêm.
+    - Có thay đổi: đề xuất chờ chủ quán xác nhận. Trang **Xác nhận thay đổi** liệt kê từng dòng "cũ → mới" để chấp nhận, sửa giá hoặc bỏ. Phần được chấp nhận công bố với xuất xứ "chủ quán xác nhận". Nếu dữ liệu quán vừa đổi, trang so lại trước khi ghi.
+  - Sau 3 ngày chưa xác nhận, hệ thống nhắc một lần; sau 7 ngày, đề xuất chuyển sang hàng chờ quản trị viên (tác vụ `owner_follow_up` chạy mỗi giờ).
+- Người dùng khác nhận quán từ trang quán ("Bạn là chủ quán này?"), kèm ảnh hoặc PDF bằng chứng. Quản trị viên duyệt ở **Quản trị → Nhận quán**; yêu cầu gỡ thông tin xử lý ở **Quản trị → Yêu cầu gỡ**.
+- Mỗi thông báo trong ứng dụng cũng được gửi email. Khi chạy dev, email nằm trong Mailpit (http://localhost:8025). Để `SMTP_HOST` trống thì bỏ qua gửi email.
+
+**PWA và chia sẻ từ Android:** trang có manifest và service worker nên cài được như ứng dụng. Trên Android, sau khi cài, "Music Box" xuất hiện trong menu Chia sẻ: chia sẻ bài hoặc ảnh từ Facebook sẽ mở trang **Gửi bài mới** đã điền sẵn nội dung. Trình duyệt chỉ cho cài khi trang chạy qua HTTPS (trừ `localhost`), nên muốn thử trên điện thoại thì đưa frontend ra HTTPS, ví dụ:
+
+```bash
+cloudflared tunnel --url http://localhost:3000    # hoặc ngrok http 3000
+```
+
+Mở địa chỉ HTTPS trên Chrome Android, chọn **Cài đặt ứng dụng**, rồi chia sẻ một bài từ ứng dụng Facebook và chọn Music Box.
 
 Khi `JWT_SECRET` để trống, profile `dev` tự sinh khóa ký ngẫu nhiên: mỗi lần khởi động lại API Server, người dùng phải đăng nhập lại. Để giữ phiên, đặt một khóa cố định trong `.env`:
 

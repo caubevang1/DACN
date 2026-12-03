@@ -8,10 +8,7 @@ import java.util.regex.Pattern;
 
 import vn.musicbox.venue.service.Slugs;
 
-/**
- * Chuẩn hóa địa chỉ bằng quy tắc: bỏ "Việt Nam", mã bưu chính, viết đầy đủ chữ viết tắt, thêm "Hà Nội".
- * Ca khó (không có số nhà, có lời mô tả "gần...", quá ngắn) mới cần nhờ mô hình ngôn ngữ.
- */
+/** Rule-based address normalization: drops "Việt Nam" and postal codes, expands abbreviations, appends "Hà Nội". Only hard cases go to the model. */
 public final class AddressNormalizer {
 
     private static final String NOT_LETTER = "(?<![\\p{L}\\p{N}])";
@@ -22,10 +19,7 @@ public final class AddressNormalizer {
             new Replacement(NOT_LETTER + "Q\\.\\s*", "Quận "),
             new Replacement(NOT_LETTER + "(?:TP|Tp|tp)\\.?\\s*(?=Hà Nội|Ha Noi|HN)", ""),
             new Replacement(NOT_LETTER + "HN(?![\\p{L}\\p{N}])", "Hà Nội"));
-    /**
-     * "P." viết tắt cho cả Phố lẫn Phường: ở đoạn đầu (ngay sau số nhà, ngõ: "86 P. Hạ Yên Quyết") là tên phố,
-     * ở các đoạn sau dấu phẩy ("..., P. Dịch Vọng, Q. Cầu Giấy") là phường.
-     */
+    /** "P." means Phố in the first segment ("86 P. Hạ Yên Quyết") and Phường after a comma ("..., P. Dịch Vọng"). */
     private static final Pattern P_ABBREVIATION = Pattern.compile(NOT_LETTER + "P\\.\\s*");
     private static final Pattern COUNTRY = Pattern.compile("(?i),?\\s*(Việt Nam|Viet Nam|Vietnam)\\s*$");
     private static final Pattern POSTAL = Pattern.compile("(?<![\\d/])\\d{5,6}(?![\\d/])");
@@ -64,18 +58,18 @@ public final class AddressNormalizer {
         return String.join(", ", parts);
     }
 
-    /** Địa chỉ chưa đủ để tra tọa độ chính xác bằng quy tắc. */
+    /** Too vague to geocode reliably with rules alone. */
     public static boolean isHard(String normalized) {
         String n = Slugs.normalize(normalized);
         return !normalized.matches(".*\\d.*") || normalized.split(",").length < 3 || DESCRIPTIVE.matcher(n).find();
     }
 
-    /** Bỏ số nhà ở đầu để tra lần hai theo tên phố (tọa độ gần đúng). */
+    /** Drops the leading house number for a second, street-level lookup (approximate). */
     public static String withoutHouseNumber(String normalized) {
         return HOUSE_NUMBER.matcher(normalized).replaceFirst("");
     }
 
-    /** Phường của quán có xuất hiện trong các tên khu vực của kết quả tra cứu không. */
+    /** Whether the venue's ward appears among the area names of the result. */
     public static boolean sameWard(String ward, List<String> areas) {
         if (ward == null || ward.isBlank()) {
             return false;

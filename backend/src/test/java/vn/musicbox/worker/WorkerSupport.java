@@ -6,7 +6,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import vn.musicbox.TestcontainersConfiguration;
 
-/** Kết nối bằng chủ lược đồ để test dựng dữ liệu mà role worker không được ghi. */
+/** Owner connection so tests can set up data the worker role cannot write. */
 final class WorkerSupport {
 
     private WorkerSupport() {

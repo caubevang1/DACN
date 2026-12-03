@@ -10,7 +10,7 @@ export default function Home() {
           Lọc theo vị trí, số người, giá và giờ chơi. Mỗi mức giá đều kèm nguồn và ngày xác nhận.
         </p>
       </div>
-      {/* bộ lọc đọc từ URL nên chỉ dựng được lúc có request */}
+      {/* filters come from the URL, so this renders per request */}
       <Suspense fallback={<p className="mx-auto w-full max-w-7xl px-6 py-6 text-sm text-zinc-500">Đang tải bộ lọc…</p>}>
         <VenueSearch />
       </Suspense>

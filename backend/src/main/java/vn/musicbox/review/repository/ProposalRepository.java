@@ -23,7 +23,7 @@ import vn.musicbox.review.dto.ProposalDtos.SourceBrief;
 import vn.musicbox.review.dto.ProposalDtos.VenueBrief;
 import vn.musicbox.venue.dto.VenueDtos.EventView;
 
-/** Đọc hàng đợi đề xuất và ghi dữ liệu chính thức khi duyệt (chỉ API Server có quyền ghi). */
+/** Reads the proposal queue and writes official data on approval (API server only). */
 @Repository
 public class ProposalRepository {
 
@@ -110,7 +110,7 @@ public class ProposalRepository {
                 .optional();
     }
 
-    /** Thông tin quán; {@code lock} khóa dòng quán tới hết transaction duyệt. */
+    /** Venue info; {@code lock} locks the row until the approval transaction ends. */
     public Optional<VenueBrief> venue(long id, boolean lock) {
         return jdbc.sql("""
                 SELECT v.id, v.slug, v.name, coalesce(v.address_norm, v.address_raw) AS address, v.ward,
@@ -129,7 +129,7 @@ public class ProposalRepository {
                 .optional();
     }
 
-    /** {@code officialFanpage} để false; nơi gọi tính theo fanpage của quán. */
+    /** {@code officialFanpage} is false here; the caller computes it from the venue's fanpage. */
     public Optional<SourceBrief> source(long id) {
         return jdbc.sql("""
                 SELECT id, kind, channel, url, content_text, posted_at, collected_at, file_key IS NOT NULL AS has_file
@@ -176,9 +176,9 @@ public class ProposalRepository {
         jdbc.sql("UPDATE venues SET data_version = data_version + 1 WHERE id = ?").param(venueId).update();
     }
 
-    // ---------------------------------------------------------------- bảng giá
+    // ---------------------------------------------------------------- price lists
 
-    /** Tạo loại phòng mới, cập nhật sức chứa loại đã có; trả về id theo tên chuẩn hóa. */
+    /** Creates new room types and updates known capacities; returns ids by normalized name. */
     public Map<String, Long> upsertRoomTypes(long venueId, List<RoomTypeDraft> types) {
         record Existing(long id, String name, int min, int max) {
         }
@@ -212,7 +212,7 @@ public class ProposalRepository {
         return ids;
     }
 
-    /** Bảng giá đang hiệu lực chuyển SUPERSEDED (không xóa: đơn cũ còn tham chiếu). */
+    /** Active list becomes SUPERSEDED (kept: old bookings reference it). */
     public Optional<Long> supersedeActive(long venueId) {
         return jdbc.sql("""
                 UPDATE price_lists SET status = 'SUPERSEDED' WHERE venue_id = ? AND status = 'ACTIVE' RETURNING id
@@ -242,7 +242,7 @@ public class ProposalRepository {
                 .update();
     }
 
-    // ---------------------------------------------------------------- sự kiện, địa chỉ, gộp quán
+    // ---------------------------------------------------------------- events, address, merge
 
     public long insertEvent(long venueId, Long sourceId, String type, String title, String conditions,
             LocalDate start, LocalDate end, boolean endGuessed) {

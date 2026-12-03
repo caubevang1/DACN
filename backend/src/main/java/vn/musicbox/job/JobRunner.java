@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
-/** Nhận và chạy tác vụ: tra handler theo {@code type}, ghi DONE hoặc lỗi. */
+/** Claims and runs jobs: dispatches by {@code type}, records DONE or the error. */
 @Component
 @Profile("worker")
 public class JobRunner {
@@ -26,7 +26,7 @@ public class JobRunner {
         this.handlers = handlers.stream().collect(Collectors.toMap(JobHandler::type, Function.identity()));
     }
 
-    /** Chạy một việc; false nếu không còn việc đến hạn. */
+    /** Runs one job; false when nothing is due. */
     public boolean runOne() {
         Optional<Job> claimed = queue.claim();
         if (claimed.isEmpty()) {
@@ -42,19 +42,19 @@ public class JobRunner {
         try {
             handler.handle(job);
             queue.complete(job.id());
-            log.info("Tác vụ {} #{} xong sau {} ms", job.type(), job.id(), (System.nanoTime() - started) / 1_000_000);
+            log.info("Job {} #{} done in {} ms", job.type(), job.id(), (System.nanoTime() - started) / 1_000_000);
         } catch (JobFailedException e) {
-            log.warn("Tác vụ {} #{} lỗi (lần {}): {}", job.type(), job.id(), job.attempts(), e.getMessage());
+            log.warn("Job {} #{} failed (attempt {}): {}", job.type(), job.id(), job.attempts(), e.getMessage());
             queue.fail(job, e.getMessage(), e.retryable());
         } catch (RuntimeException e) {
-            // lỗi không lường trước (mạng, cơ sở dữ liệu): coi là tạm thời
-            log.warn("Tác vụ {} #{} lỗi (lần {})", job.type(), job.id(), job.attempts(), e);
+            // unexpected errors (network, database) are treated as transient
+            log.warn("Job {} #{} failed (attempt {})", job.type(), job.id(), job.attempts(), e);
             queue.fail(job, e.getClass().getSimpleName() + ": " + e.getMessage(), true);
         }
         return true;
     }
 
-    /** Chạy tới khi hết việc đến hạn; trả về số việc đã chạy. */
+    /** Runs until no job is due; returns the number of jobs run. */
     public int runPending() {
         queue.failExpired();
         int count = 0;

@@ -18,7 +18,7 @@ import jakarta.validation.constraints.Pattern;
 import vn.musicbox.job.JobAdminService.JobPage;
 import vn.musicbox.shared.security.CurrentUser;
 
-/** Trang quản trị tác vụ nền. */
+/** Admin endpoints for background jobs. */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
 @Validated

@@ -18,9 +18,9 @@ import vn.musicbox.llm.LlmResults.DuplicateVerdict;
 import vn.musicbox.llm.Prompts;
 
 /**
- * Tìm quán trùng: ứng viên là cặp quán đang hoạt động cách nhau dưới 100 m hoặc trùng số điện thoại.
- * Tên gần giống rõ ràng thì đề xuất gộp luôn; khác hẳn thì bỏ qua; vùng lửng nhờ mô hình phân xử.
- * Hai chi nhánh cùng chuỗi chỉ trùng số tổng đài (ở xa nhau) không phải quán trùng.
+ * Duplicate scan: candidates are active venue pairs within 100 m or sharing a phone number.
+ * Clearly similar names are proposed directly, clearly different ones skipped, the gray zone goes to the model.
+ * Distant branches of one chain sharing a hotline are not duplicates.
  */
 @Component
 @Profile("worker")
@@ -56,7 +56,7 @@ public class ScanDuplicatesHandler implements JobHandler {
     record Pair(Side a, Side b, Double distance, double similarity, boolean samePhone, boolean sameChain) {
     }
 
-    /** Nội dung đề xuất MERGE: quán {@code mergeId} được gộp vào {@code keepId}. */
+    /** MERGE proposal content: {@code mergeId} is merged into {@code keepId}. */
     public record MergeContent(long keepId, String keepSlug, String keepName, long mergeId, String mergeSlug,
             String mergeName, Long distanceMeters, double nameSimilarity, boolean samePhone, String reason) {
     }
@@ -66,13 +66,13 @@ public class ScanDuplicatesHandler implements JobHandler {
         int proposed = 0;
         for (Pair pair : candidates()) {
             if (pair.sameChain() && !(pair.distance() != null && pair.distance() <= NEAR_METERS)) {
-                continue;   // chi nhánh khác của cùng chuỗi, chung số tổng đài
+                continue;   // another branch of the same chain sharing the hotline
             }
             Side keep = keeper(pair.a(), pair.b());
             Side merge = keep == pair.a() ? pair.b() : pair.a();
             String hash = "merge:" + Math.min(keep.id(), merge.id()) + ":" + Math.max(keep.id(), merge.id());
             if (repo.proposalExists("MERGE", hash)) {
-                continue;   // đã đề xuất (kể cả đã bị từ chối): không hỏi lại
+                continue;   // already proposed (even if rejected): don't ask again
             }
             String model;
             String prompt;
@@ -86,19 +86,18 @@ public class ScanDuplicatesHandler implements JobHandler {
                 reason = "Tên gần giống nhau" + (near ? ", cách nhau " + Math.round(pair.distance()) + " m" : "")
                         + (pair.samePhone() ? ", trùng số điện thoại" : "");
             } else if (pair.similarity() < DIFFERENT_NAME && !pair.samePhone()) {
-                continue;   // hai quán khác nhau ở gần nhau
+                continue;   // two different venues next to each other
             } else {
                 DuplicateVerdict verdict = llm.judgeDuplicate(brief(pair.a()), brief(pair.b()),
                         pair.distance() == null ? -1 : pair.distance());
                 if (verdict == null || !Boolean.TRUE.equals(verdict.same()) || PriceProposals.clamp(verdict.confidence()) < 0.5) {
-                    log.info("Cặp quán #{} và #{} không trùng theo mô hình: {}", pair.a().id(), pair.b().id(),
+                    log.info("Venues #{} and #{} not duplicates per model: {}", pair.a().id(), pair.b().id(),
                             verdict == null ? null : verdict.reason());
                     continue;
                 }
                 model = llm.model();
                 prompt = Prompts.JUDGE_DUPLICATE;
-                // không trùng số điện thoại thì mô hình chỉ suy từ tên và vị trí: kết luận dao động giữa các lần
-                // hỏi, nên không để đề xuất này đứng đầu hàng đợi
+                // without a shared phone the model only has name and location and its verdict varies between runs: cap it
                 confidence = pair.samePhone() ? PriceProposals.clamp(verdict.confidence())
                         : Math.min(PriceProposals.clamp(verdict.confidence()), MODEL_ONLY_MAX_CONFIDENCE);
                 reason = verdict.reason();
@@ -111,10 +110,10 @@ public class ScanDuplicatesHandler implements JobHandler {
                 proposed++;
             }
         }
-        log.info("Quét quán trùng: {} đề xuất gộp mới", proposed);
+        log.info("Duplicate scan: {} new merge proposals", proposed);
     }
 
-    /** Giữ quán có chủ, rồi quán có bảng giá, rồi quán tạo trước. */
+    /** Keep the venue with an owner, then one with prices, then the older one. */
     static Side keeper(Side a, Side b) {
         if (a.hasOwner() != b.hasOwner()) {
             return a.hasOwner() ? a : b;
@@ -132,7 +131,7 @@ public class ScanDuplicatesHandler implements JobHandler {
     private List<Pair> candidates() {
         return jdbc.sql("""
                 WITH v AS (
-                    -- so tên thương hiệu: bỏ chữ chung "music box", "karaoke"... (quán nào cũng có) trước khi so
+                    -- compare brand names without the common words ("music box", "karaoke"...)
                     SELECT v.id, v.slug, v.name,
                            coalesce(nullif(btrim(regexp_replace(search_text(v.name),
                                '\\m(music ?box|karaoke|phong hat|box)\\M', ' ', 'g')), ''), search_text(v.name)) AS sname,

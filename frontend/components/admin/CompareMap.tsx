@@ -5,7 +5,7 @@ import { CircleMarker, MapContainer, Polyline, TileLayer, Tooltip } from "react-
 
 type Point = { lat: number; lng: number; label: string };
 
-/** Hai điểm trên bản đồ: vị trí cũ (xám) và vị trí đề xuất (đỏ). */
+/** Two points: current location (gray) and proposed location (red). */
 export default function CompareMap({ before, after }: { before: Point | null; after: Point }) {
   const points: [number, number][] = before ? [[before.lat, before.lng], [after.lat, after.lng]] : [[after.lat, after.lng]];
   return (

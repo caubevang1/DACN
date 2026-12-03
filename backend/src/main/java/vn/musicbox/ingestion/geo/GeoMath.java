@@ -2,7 +2,7 @@ package vn.musicbox.ingestion.geo;
 
 import vn.musicbox.venue.dto.AdminVenueDtos;
 
-/** Tính khoảng cách và kiểm tra tọa độ thuộc khung Hà Nội. */
+/** Distances and the Hanoi bounding box check. */
 public final class GeoMath {
 
     private static final double EARTH_RADIUS_M = 6_371_008.8;

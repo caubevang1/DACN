@@ -12,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 
-/** Quản trị viên xem nhật ký thay đổi, mới nhất trước. */
+/** Audit log for admins, newest first. */
 @RestController
 @RequestMapping("/api/admin/audit-log")
 @PreAuthorize("hasRole('ADMIN')")

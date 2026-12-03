@@ -171,6 +171,17 @@ function VenueView({ venue }: { venue: VenueDetail }) {
               <VenueLocationMap id={venue.id} slug={venue.slug} name={venue.name} lat={venue.lat} lng={venue.lng} />
             </section>
           )}
+
+          <section aria-label="Dành cho chủ quán" className="flex flex-col gap-1 text-xs text-zinc-500">
+            {!venue.hasOwner && (
+              <Link href={`/owner/claim?venue=${venue.slug}`} className="underline">
+                Bạn là chủ quán này? Nhận quán để tự cập nhật thông tin
+              </Link>
+            )}
+            <Link href={`/owner/removal?venue=${venue.slug}`} className="underline">
+              Yêu cầu gỡ thông tin
+            </Link>
+          </section>
         </aside>
       </div>
     </article>

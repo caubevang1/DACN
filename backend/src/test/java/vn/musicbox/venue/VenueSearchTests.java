@@ -23,9 +23,9 @@ import vn.musicbox.ApiIntegrationTest;
 import vn.musicbox.MutableClock;
 
 /**
- * Tra cứu trên dữ liệu seed. Mốc ngày: 10/12/2026 là thứ 5, 11/12/2026 là thứ 6.
- * Quán mẫu Cầu Giấy mở 09:00 - 02:00, có phòng tới 6 người, giá 30k - 110k (khung 18:00 - 02:00 qua đêm).
- * Lici mở 09:00 - 00:00, phòng tới 7 người, giá 34k - 129k. Sol mở 24 giờ.
+ * Search on seed data. 10/12/2026 is a Thursday, 11/12/2026 a Friday.
+ * Demo Cau Giay venue: open 09:00 - 02:00, rooms up to 6, 30k - 110k (18:00 - 02:00 overnight).
+ * Lici: 09:00 - 00:00, rooms up to 7, 34k - 129k. Sol: open 24 hours.
  */
 @ApiIntegrationTest
 class VenueSearchTests {
@@ -48,7 +48,7 @@ class VenueSearchTests {
         clock.reset();
     }
 
-    // ---------------------------------------------------------------- tìm theo vị trí, tên
+    // ---------------------------------------------------------------- location, name
 
     @Test
     void nearbyIsSortedByDistanceWithinRadius() throws Exception {
@@ -65,7 +65,7 @@ class VenueSearchTests {
         search("q=si me").andExpect(jsonPath("$.items[0].slug").value("si-me-music-box"));
         search("q=DAM SO").andExpect(jsonPath("$.items[0].slug").value("dam-so-musicbox"));
         search("q=lici").andExpect(jsonPath("$.items[*].slug", hasItem(LICI)));
-        search("q=100%").andExpect(jsonPath("$.total").value(0));      // % không phải ký tự đại diện
+        search("q=100%").andExpect(jsonPath("$.total").value(0));      // % is not a wildcard
     }
 
     @Test
@@ -87,7 +87,7 @@ class VenueSearchTests {
                 .andExpect(jsonPath("$[*].ward", hasItem("Cầu Giấy")));
     }
 
-    // ---------------------------------------------------------------- số người, giá, khung giờ
+    // ---------------------------------------------------------------- group size, price, time window
 
     @Test
     void filterByGroupSize() throws Exception {
@@ -99,7 +99,7 @@ class VenueSearchTests {
     void filterByPrice() throws Exception {
         assertThat(slugs("maxPrice=32000")).containsExactly(DEMO);
         assertThat(slugs("minPrice=120000")).containsExactly(LICI);
-        // nhóm 5 người: Lici L-Box 49k buổi sáng; quán mẫu Family box rẻ nhất 60k
+        // group of 5: Lici L-Box 49k in the morning; demo venue's cheapest Family box 60k
         assertThat(slugs("people=5&maxPrice=50000")).containsExactly(LICI);
         search("people=5&sort=price")
                 .andExpect(jsonPath("$.items[0].slug").value(LICI))
@@ -115,22 +115,22 @@ class VenueSearchTests {
 
     @Test
     void priceFilterUsesRulesOfTheRequestedTime() throws Exception {
-        // thứ 6 tối: Couple box quán mẫu 60k, Lici S-Box 89k
+        // Friday evening: demo Couple box 60k, Lici S-Box 89k
         assertThat(slugs("date=2026-12-11&from=19:00&to=21:00&maxPrice=60000")).containsExactly(DEMO);
         assertThat(slugs("date=2026-12-11&from=19:00&to=21:00&maxPrice=55000")).isEmpty();
-        // thứ 5 tối: Couple box 50k
+        // Thursday evening: Couple box 50k
         assertThat(slugs("date=2026-12-10&from=19:00&to=21:00&maxPrice=55000")).containsExactly(DEMO);
-        // 01:00 sáng thứ 6 vẫn thuộc khung "thứ 5, 18:00 - 02:00"
+        // 01:00 Friday still belongs to "Thursday 18:00 - 02:00"
         assertThat(slugs("date=2026-12-11&from=00:30&to=01:30&maxPrice=50000")).containsExactly(DEMO);
     }
 
     @Test
     void openNowHandlesOvernightAndAllDay() throws Exception {
-        clock.set(LocalDateTime.of(2026, 12, 11, 1, 0));       // 01:00 sáng thứ 6
+        clock.set(LocalDateTime.of(2026, 12, 11, 1, 0));       // 01:00 Friday
         List<String> open = slugs("openNow=true&size=200");
         assertThat(open).contains(DEMO, SOL).doesNotContain(LICI);
 
-        clock.set(LocalDateTime.of(2026, 12, 11, 2, 0));       // quán mẫu đóng đúng 02:00
+        clock.set(LocalDateTime.of(2026, 12, 11, 2, 0));       // demo venue closes exactly at 02:00
         assertThat(slugs("openNow=true&size=200")).doesNotContain(DEMO).contains(SOL);
     }
 
@@ -160,7 +160,7 @@ class VenueSearchTests {
                 .andExpect(status().isBadRequest());
     }
 
-    // ---------------------------------------------------------------- chi tiết
+    // ---------------------------------------------------------------- detail
 
     @Test
     void detailShowsPriceListWithSource() throws Exception {
@@ -183,7 +183,7 @@ class VenueSearchTests {
 
     @Test
     void priceListBecomesStaleAfter90Days() throws Exception {
-        clock.set(LocalDateTime.of(2027, 1, 10, 12, 0));       // đúng 90 ngày sau 12/10/2026
+        clock.set(LocalDateTime.of(2027, 1, 10, 12, 0));       // exactly 90 days after 12/10/2026
         mvc.perform(get("/api/venues/" + LICI)).andExpect(jsonPath("$.priceList.stale").value(false));
         clock.set(LocalDateTime.of(2027, 1, 11, 12, 0));
         mvc.perform(get("/api/venues/" + LICI)).andExpect(jsonPath("$.priceList.stale").value(true));
@@ -231,7 +231,7 @@ class VenueSearchTests {
         mvc.perform(get("/api/chains/khong-ton-tai")).andExpect(status().isNotFound());
     }
 
-    // ---------------------------------------------------------------- tiện ích
+    // ---------------------------------------------------------------- helpers
 
     private ResultActions search(String query) throws Exception {
         return mvc.perform(get("/api/venues?" + query)).andExpect(status().isOk());

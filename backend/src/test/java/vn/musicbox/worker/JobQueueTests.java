@@ -75,7 +75,7 @@ class JobQueueTests {
         CountDownLatch claimed = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
 
-        // luồng thứ nhất nhận việc và giữ khóa dòng (transaction chưa kết thúc)
+        // first thread claims a job and holds the row lock (transaction still open)
         CompletableFuture<Long> first = CompletableFuture.supplyAsync(() -> tx.execute(s -> {
             long id = queue.claim().orElseThrow().id();
             claimed.countDown();
@@ -87,7 +87,7 @@ class JobQueueTests {
         release.countDown();
 
         assertThat(first.get(10, TimeUnit.SECONDS)).isNotEqualTo(second);
-        assertThat(queue.claim()).isEmpty();   // cả hai đang RUNNING, chưa quá hạn
+        assertThat(queue.claim()).isEmpty();   // both RUNNING, lease not expired
     }
 
     @Test
@@ -99,7 +99,7 @@ class JobQueueTests {
 
         assertThat(runner.runPending()).isEqualTo(1);
         assertJob(id, "PENDING", 1, NOW.plusMinutes(1));
-        assertThat(runner.runPending()).isZero();      // chưa tới giờ thử lại
+        assertThat(runner.runPending()).isZero();      // retry not due yet
 
         clock.set(NOW.plusMinutes(1));
         runner.runPending();
@@ -130,12 +130,12 @@ class JobQueueTests {
     @Test
     void unexpectedErrorsAreRetried() {
         handler.behavior = job -> {
-            throw new IllegalStateException("mất mạng");
+            throw new IllegalStateException("network down");
         };
         long id = queue.enqueue("test", Map.of(), null).orElseThrow();
         runner.runPending();
         assertThat(status(id)).isEqualTo("PENDING");
-        assertThat(lastError(id)).isEqualTo("IllegalStateException: mất mạng");
+        assertThat(lastError(id)).isEqualTo("IllegalStateException: network down");
     }
 
     @Test
@@ -178,14 +178,14 @@ class JobQueueTests {
         JobWorker worker = new JobWorker(runner, new WorkerProperties(true, 1, Duration.ofSeconds(60)), connection);
         worker.start();
         try {
-            Thread.sleep(500);   // để worker chạy lượt quét đầu rồi ngủ chờ thông báo
+            Thread.sleep(500);   // let the worker do its first poll and wait for notifications
             long id = owner.sql("INSERT INTO jobs (type, run_at) VALUES ('test', ?) RETURNING id")
                     .param(OffsetDateTime.now(clock)).query(Long.class).single();
             long deadline = System.currentTimeMillis() + 5_000;
             while (!"DONE".equals(status(id)) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(50);
             }
-            assertThat(status(id)).isEqualTo("DONE");     // nhanh hơn nhiều so với vòng quét 60 giây
+            assertThat(status(id)).isEqualTo("DONE");     // much faster than the 60 s poll
         } finally {
             worker.stop();
         }

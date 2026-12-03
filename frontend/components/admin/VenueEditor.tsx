@@ -10,7 +10,7 @@ import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { type ChainOption, HANOI_BOUNDS, STATUS_LABEL, type VenueEditView, type VenueFormBody } from "@/lib/types/admin";
 
-/** Lỗi kiểm tra chéo trường ở backend (vd coordinatesInHanoi) gắn về ô tương ứng trên form. */
+/** Maps backend cross-field errors (e.g. coordinatesInHanoi) to form fields. */
 const FIELD_ALIAS: Record<string, string> = {
   coordinatesPaired: "lat",
   coordinatesInHanoi: "lat",
@@ -21,10 +21,24 @@ const FIELD_ALIAS: Record<string, string> = {
 const selectClass =
   "rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm outline-none focus:border-zinc-900 dark:border-zinc-700 dark:focus:border-zinc-100";
 
-export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
+/**
+ * Venue info form. {@code owner} mode (owner portal): saves through /owner, hides the admin-only
+ * fields (chain, fanpage, status) and stays on the page after saving.
+ */
+export default function VenueEditor({
+  venue,
+  owner = false,
+  onSaved,
+}: {
+  venue?: VenueEditView;
+  owner?: boolean;
+  onSaved?: (v: VenueEditView) => void;
+}) {
   const { authRequest } = useAuth();
   const router = useRouter();
   const [chains, setChains] = useState<ChainOption[]>([]);
+  const [version, setVersion] = useState(venue?.dataVersion);
+  const [saved, setSaved] = useState(false);
   const [lat, setLat] = useState(venue?.lat != null ? String(venue.lat) : "");
   const [lng, setLng] = useState(venue?.lng != null ? String(venue.lng) : "");
   const [pending, setPending] = useState(false);
@@ -33,8 +47,8 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
   const merged = venue?.status === "MERGED";
 
   useEffect(() => {
-    authRequest<ChainOption[]>("/admin/chains").then(setChains).catch(() => {});
-  }, [authRequest]);
+    if (!owner) authRequest<ChainOption[]>("/admin/chains").then(setChains).catch(() => {});
+  }, [authRequest, owner]);
 
   const latNum = parseCoord(lat);
   const lngNum = parseCoord(lng);
@@ -62,14 +76,23 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
       minBookingMinutes: Number(form.get("minBookingMinutes") ?? 60),
     };
     if (venue) {
-      body.status = form.get("status") as VenueFormBody["status"];
-      body.dataVersion = venue.dataVersion;
+      body.status = owner ? undefined : (form.get("status") as VenueFormBody["status"]);
+      body.dataVersion = version;
     }
 
     setPending(true);
     setError(null);
+    setSaved(false);
     setFieldErrors({});
     try {
+      if (owner && venue) {
+        const updated = await authRequest<VenueEditView>(`/owner/venues/${venue.id}/info`, { method: "PUT", body });
+        setVersion(updated.dataVersion);
+        setSaved(true);
+        setPending(false);
+        onSaved?.(updated);
+        return;
+      }
       if (venue) {
         await authRequest<VenueEditView>(`/admin/venues/${venue.id}`, { method: "PUT", body });
       } else {
@@ -93,6 +116,7 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
     <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-2" noValidate>
       <div className="flex flex-col gap-4">
         {error && <FormMessage tone="error">{error}</FormMessage>}
+        {saved && <FormMessage tone="success">Đã lưu. Thông tin mới hiển thị ngay trên trang quán.</FormMessage>}
         {merged && <FormMessage tone="error">Quán đã được gộp vào quán khác nên không sửa được.</FormMessage>}
         <FormField label="Tên quán" name="name" defaultValue={venue?.name} required maxLength={200} disabled={pending || merged} error={fieldErrors.name} />
         <FormField label="Địa chỉ" name="address" defaultValue={venue?.address ?? ""} maxLength={300} disabled={pending || merged} error={fieldErrors.address} />
@@ -100,6 +124,7 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
           <FormField label="Phường" name="ward" defaultValue={venue?.ward ?? ""} maxLength={100} disabled={pending || merged} error={fieldErrors.ward} />
           <FormField label="Số điện thoại" name="phone" type="tel" defaultValue={venue?.phone ?? ""} disabled={pending || merged} error={fieldErrors.phone} />
         </div>
+        {!owner && (
         <label className="flex flex-col gap-1.5 text-sm">
           <span className="font-medium">Chuỗi</span>
           <select name="chainSlug" defaultValue={venue?.chainSlug ?? ""} disabled={pending || merged} className={selectClass}>
@@ -115,7 +140,10 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
           </select>
           {fieldErrors.chainSlug && <span className="text-red-600">{fieldErrors.chainSlug}</span>}
         </label>
-        <FormField label="Fanpage" name="fanpageUrl" type="url" placeholder="https://facebook.com/…" defaultValue={venue?.fanpageUrl ?? ""} disabled={pending || merged} error={fieldErrors.fanpageUrl} />
+        )}
+        {!owner && (
+          <FormField label="Fanpage" name="fanpageUrl" type="url" placeholder="https://facebook.com/…" defaultValue={venue?.fanpageUrl ?? ""} disabled={pending || merged} error={fieldErrors.fanpageUrl} />
+        )}
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">Đặt tối thiểu</span>
@@ -127,7 +155,7 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
               ))}
             </select>
           </label>
-          {venue && (
+          {venue && !owner && (
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">Trạng thái</span>
               <select name="status" defaultValue={merged ? "ACTIVE" : venue.status} disabled={pending || merged} className={selectClass}>
@@ -142,10 +170,12 @@ export default function VenueEditor({ venue }: { venue?: VenueEditView }) {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <SubmitButton pending={pending}>{venue ? "Lưu thay đổi" : "Thêm quán"}</SubmitButton>
-          <Link href="/admin/venues" className="text-sm text-zinc-500 hover:underline">
-            Hủy
-          </Link>
-          {venue && !merged && (
+          {!owner && (
+            <Link href="/admin/venues" className="text-sm text-zinc-500 hover:underline">
+              Hủy
+            </Link>
+          )}
+          {venue && !merged && !owner && (
             <JobTrigger
               path={`/admin/venues/${venue.id}/geocode`}
               label="Chuẩn hóa địa chỉ"

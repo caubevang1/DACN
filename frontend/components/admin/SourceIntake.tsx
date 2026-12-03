@@ -13,7 +13,7 @@ type Mode = "IMAGE" | "POST";
 
 const inputClass = "rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700";
 
-/** Đưa nguồn vào pipeline và theo dõi tiến độ xử lý. */
+/** Submits sources to the pipeline and tracks processing. */
 export default function SourceIntake() {
   const { authRequest } = useAuth();
   const [venue, setVenue] = useState<AdminVenueRow | null>(null);
@@ -33,7 +33,7 @@ export default function SourceIntake() {
         .then((page) => !cancelled && setSources(page.items))
         .catch(() => {});
     void load();
-    // còn việc đang chạy thì tự cập nhật để thấy đề xuất xuất hiện sau vài giây
+    // poll while jobs are running so new proposals appear within seconds
     const timer = working ? setInterval(load, 3000) : undefined;
     return () => {
       cancelled = true;

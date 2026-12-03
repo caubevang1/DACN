@@ -9,9 +9,7 @@ import org.springframework.stereotype.Repository;
 
 import tools.jackson.databind.json.JsonMapper;
 
-/**
- * Truy vấn của worker. Role musicbox_worker chỉ đọc dữ liệu chính thức; chỉ ghi được đề xuất và kết quả xử lý nguồn.
- */
+/** Worker queries. musicbox_worker reads official data and writes only proposals and source results. */
 @Repository
 public class PipelineRepository {
 
@@ -28,14 +26,14 @@ public class PipelineRepository {
     }
 
     public record VenueRow(long id, String slug, String name, String addressRaw, String addressNorm, String ward,
-            Double lat, Double lng, String phone, String status, int dataVersion, String chain) {
+            Double lat, Double lng, String phone, String status, int dataVersion, String chain, Long ownerId) {
 
         public String address() {
             return addressNorm != null ? addressNorm : addressRaw;
         }
     }
 
-    /** Đề xuất chờ duyệt. {@code content} được ghi thành jsonb. */
+    /** Pending proposal; {@code content} is stored as jsonb. */
     public record NewProposal(Long jobId, Long sourceId, long venueId, String targetType, Long targetId,
             Object content, double confidence, String model, String promptVersion, String inputHash,
             int baseVersion) {
@@ -58,7 +56,7 @@ public class PipelineRepository {
         return jdbc.sql("""
                 SELECT v.id, v.slug, v.name, v.address_raw, v.address_norm, v.ward,
                        ST_Y(v.location::geometry) AS lat, ST_X(v.location::geometry) AS lng,
-                       v.phone, v.status, v.data_version, c.name AS chain
+                       v.phone, v.status, v.data_version, c.name AS chain, v.owner_id
                 FROM venues v LEFT JOIN chains c ON c.id = v.chain_id
                 WHERE v.id = ?
                 """)
@@ -66,17 +64,23 @@ public class PipelineRepository {
                 .query((rs, i) -> new VenueRow(rs.getLong("id"), rs.getString("slug"), rs.getString("name"),
                         rs.getString("address_raw"), rs.getString("address_norm"), rs.getString("ward"),
                         (Double) rs.getObject("lat"), (Double) rs.getObject("lng"), rs.getString("phone"),
-                        rs.getString("status"), rs.getInt("data_version"), rs.getString("chain")))
+                        rs.getString("status"), rs.getInt("data_version"), rs.getString("chain"),
+                        (Long) rs.getObject("owner_id")))
                 .optional();
     }
 
-    /** Ghi đề xuất; trùng (cùng loại, cùng dữ liệu vào, cùng phiên bản prompt) thì bỏ qua. */
+    /** Inserts a PENDING proposal; skipped on duplicate (type, input, prompt version). */
     public Optional<Long> insertProposal(NewProposal p) {
+        return insertProposal(p, "PENDING");
+    }
+
+    /** {@code status}: PENDING (admin queue) or AWAITING_OWNER (the owner confirms). */
+    public Optional<Long> insertProposal(NewProposal p, String status) {
         return jdbc.sql("""
                 INSERT INTO proposals (job_id, source_id, venue_id, target_type, target_id, content, confidence,
-                                       model, prompt_version, input_hash, base_version)
+                                       model, prompt_version, input_hash, base_version, status)
                 VALUES (:job, :source, :venue, :type, :target, CAST(:content AS jsonb), :confidence,
-                        :model, :prompt, :hash, :base)
+                        :model, :prompt, :hash, :base, :status)
                 ON CONFLICT (target_type, input_hash, prompt_version) DO NOTHING
                 RETURNING id
                 """)
@@ -91,6 +95,7 @@ public class PipelineRepository {
                 .param("prompt", p.promptVersion())
                 .param("hash", p.inputHash())
                 .param("base", p.baseVersion())
+                .param("status", status)
                 .query(Long.class)
                 .optional();
     }
@@ -105,7 +110,7 @@ public class PipelineRepository {
         jdbc.sql("UPDATE sources SET result = ? WHERE id = ?").params(result, sourceId).update();
     }
 
-    /** Sự kiện đã có (cùng loại, cùng ngày bắt đầu, cùng tiêu đề khi bỏ dấu) hoặc đã được đề xuất. */
+    /** Event already exists (type, start date, unaccented title) or is already proposed. */
     public boolean eventKnown(long venueId, String type, String title, LocalDate start) {
         return jdbc.sql("""
                 SELECT EXISTS (SELECT 1 FROM events

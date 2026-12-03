@@ -7,13 +7,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-/** Dữ liệu vào/ra của module tài khoản. */
+/** Request/response types of the account module. */
 public final class AuthDtos {
 
     private AuthDtos() {
     }
 
-    /** Số di động Việt Nam: 0xxxxxxxxx hoặc +84xxxxxxxxx (không bắt buộc). */
+    /** Vietnamese mobile number: 0xxxxxxxxx or +84xxxxxxxxx (optional). */
     static final String PHONE_REGEX = "^(0|\\+84)[0-9]{9}$";
 
     public record RegisterRequest(
@@ -67,7 +67,7 @@ public final class AuthDtos {
             OffsetDateTime createdAt) {
     }
 
-    /** Access token trả trong body; refresh token chỉ nằm trong cookie HttpOnly. */
+    /** Access token in the body; the refresh token only travels in the HttpOnly cookie. */
     public record AuthResponse(String accessToken, String tokenType, long expiresIn, UserResponse user) {
     }
 }

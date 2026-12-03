@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 
-/** Đồng hồ cho kiểm thử: mặc định chạy theo giờ thật, đặt cố định được bằng {@link #set}. */
+/** Test clock: follows real time by default, can be frozen with {@link #set}. */
 public class MutableClock extends Clock {
 
     public static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");

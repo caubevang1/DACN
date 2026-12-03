@@ -13,7 +13,7 @@ import vn.musicbox.venue.dto.AdminVenueDtos.AdminVenueRow;
 import vn.musicbox.venue.dto.AdminVenueDtos.ChainOption;
 import vn.musicbox.venue.dto.AdminVenueDtos.VenueEditView;
 
-/** Đọc/ghi quán cho trang quản trị (mọi trạng thái). */
+/** Venue reads/writes for the admin pages (any status). */
 @Repository
 public class VenueWriteRepository {
 
@@ -25,7 +25,7 @@ public class VenueWriteRepository {
         this.jdbc = jdbc;
     }
 
-    /** Giá trị đã chuẩn hóa để ghi; lat/lng cùng null hoặc cùng có. */
+    /** Normalized values to write; lat/lng are both null or both set. */
     public record VenueValues(String name, String address, String ward, Double lat, Double lng, String phone,
             String status, Long chainId, int minBookingMinutes) {
 
@@ -97,8 +97,8 @@ public class VenueWriteRepository {
     }
 
     /**
-     * Sửa quán nếu {@code data_version} còn đúng; trả false nếu người khác đã sửa trước.
-     * Địa chỉ quản trị viên nhập là bản chính thức: ghi vào address_raw và bỏ bản chuẩn hóa cũ khi đổi.
+     * Updates only if {@code data_version} still matches; false when someone else saved first.
+     * The admin's address is authoritative: written to address_raw, and the old normalized address is dropped when it changes.
      */
     public boolean update(long id, int expectedVersion, VenueValues v) {
         Map<String, Object> params = values(v);
@@ -134,7 +134,7 @@ public class VenueWriteRepository {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM venues WHERE slug = ?)").param(slug).query(Boolean.class).single();
     }
 
-    /** Quán trùng: cùng tên và cùng địa chỉ sau khi bỏ dấu, không phân biệt hoa thường. */
+    /** Duplicate: same name and address, ignoring accents and case. */
     public Optional<String> findDuplicate(String name, String address) {
         return jdbc.sql("""
                 SELECT slug FROM venues

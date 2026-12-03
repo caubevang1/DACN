@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import vn.musicbox.shared.storage.FileStorage;
 
-/** Kho tệp trong bộ nhớ thay cho S3 khi test. */
+/** In-memory file store replacing S3 in tests. */
 public class InMemoryFileStorage implements FileStorage {
 
     private final Map<String, StoredFile> files = new ConcurrentHashMap<>();

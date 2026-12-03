@@ -8,7 +8,7 @@ const cell = "rounded border border-zinc-300 bg-transparent px-2 py-1 text-sm di
 
 type Diff = { kind: "same" } | { kind: "new" } | { kind: "price"; before: number };
 
-/** So một khung giá với bảng hiện tại: giữ nguyên, khung mới, hay chỉ đổi giá. */
+/** Compares a price rule with the current list: unchanged, new, or price changed. */
 function diffRule(rule: RuleDraft, current: PriceDraft | null): Diff {
   if (!current) return { kind: "new" };
   const key = (r: RuleDraft) => `${r.roomType.trim().toLowerCase()}|${[...r.days].sort().join(",")}|${r.start}|${r.end}`;
@@ -17,7 +17,7 @@ function diffRule(rule: RuleDraft, current: PriceDraft | null): Diff {
   return match.pricePerHour === rule.pricePerHour ? { kind: "same" } : { kind: "price", before: match.pricePerHour ?? 0 };
 }
 
-/** Bảng giá đề xuất sửa được, tô màu khác biệt so với bảng đang hiển thị. */
+/** Editable proposed price list, highlighting differences from the current one. */
 export default function PriceDraftEditor({
   draft,
   current,

@@ -9,7 +9,7 @@ import type { User } from "@/lib/types/auth";
 
 type Feedback = { tone: "error" | "success"; text: string } | null;
 
-/** Trang tài khoản: sửa tên hiển thị, số điện thoại; đổi mật khẩu. */
+/** Account page: display name, phone, password change. */
 export default function AccountPanel() {
   const { status, user } = useAuth();
   const router = useRouter();

@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Primary;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
-/** PostgreSQL + PostGIS giống môi trường thật; tạo sẵn hai role trước khi Flyway chạy V1. */
+/** PostgreSQL + PostGIS like production; creates both roles before Flyway runs V1. */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
 
@@ -25,14 +25,14 @@ public class TestcontainersConfiguration {
                 .withInitScript("db/test-roles.sql");
     }
 
-    /** Thay đồng hồ hệ thống để test đặt được "bây giờ" (giờ mở cửa, hạn sự kiện, bảng giá cũ). */
+    /** Replaces the system clock so tests can set "now" (opening hours, event expiry, old price lists). */
     @Bean
     @Primary
     MutableClock mutableClock() {
         return new MutableClock();
     }
 
-    /** Thay kho S3 bằng bản trong bộ nhớ. */
+    /** Replaces S3 with the in-memory store. */
     @Bean
     @Primary
     InMemoryFileStorage inMemoryFileStorage() {

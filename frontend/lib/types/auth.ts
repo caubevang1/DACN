@@ -1,17 +1,17 @@
-/** Người dùng đang đăng nhập (GET /api/me) */
+/** Signed-in user (GET /api/me) */
 export type User = {
   id: number;
   email: string;
   displayName: string;
   phone: string | null;
   role: "USER" | "ADMIN";
-  /** Sở hữu ít nhất một quán */
+  /** Owns at least one venue */
   owner: boolean;
   telegramLinked: boolean;
   createdAt: string;
 };
 
-/** Phản hồi của đăng ký, đăng nhập, làm mới token */
+/** Register, login and refresh response */
 export type AuthResponse = {
   accessToken: string;
   tokenType: "Bearer";

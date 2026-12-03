@@ -9,10 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.core.io.ClassPathResource;
 
 /**
- * Prompt có phiên bản, lưu ở {@code resources/prompts/<tên>.txt}. Đổi nội dung prompt thì tạo tệp phiên bản mới
- * (v2...) và đổi hằng số: phiên bản được ghi vào từng đề xuất ({@code proposals.prompt_version}),
- * và chỉ mục chống trùng tính theo phiên bản nên chạy lại với prompt mới vẫn sinh được đề xuất mới.
- * Chỗ cần điền viết dạng {@code {{tên}}}.
+ * Versioned prompts in {@code resources/prompts/<name>.txt}. Changing a prompt means a new file (v2...) and constant:
+ * the version is stored per proposal ({@code proposals.prompt_version}) and is part of the dedup key,
+ * so a new prompt can produce new proposals. Placeholders are {@code {{name}}}.
  */
 public final class Prompts {
 

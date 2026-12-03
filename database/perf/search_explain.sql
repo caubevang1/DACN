@@ -1,14 +1,14 @@
 -- =====================================================================
--- Đo hiệu năng tra cứu (yêu cầu: < 500 ms) trên dữ liệu seed.
--- Các câu dưới đây giống câu SQL backend sinh ra (VenueSearchRepository), thay tham số bằng giá trị mẫu.
+-- Search performance check (target < 500 ms) on seed data.
+-- Same SQL as the backend generates (VenueSearchRepository), with sample values.
 --
--- Chạy:  docker compose exec -T db psql -U musicbox -d musicbox < database/perf/search_explain.sql
--- Kết quả đã đo: xem database/README.md, mục "Hiệu năng tra cứu".
+-- Run:  docker compose exec -T db psql -U musicbox -d musicbox < database/perf/search_explain.sql
+-- Results: database/README.md, "Hiệu năng tra cứu".
 -- =====================================================================
 \timing on
 ANALYZE venues; ANALYZE opening_hours; ANALYZE price_lists; ANALYZE price_rules; ANALYZE room_types; ANALYZE events;
 
--- 1. Tìm quán gần (3 km quanh Cầu Giấy), sắp theo khoảng cách
+-- 1. Nearby (3 km around Cau Giay), by distance
 \echo '== 1. Tim gan 3 km'
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
 SELECT v.id, v.slug, v.name,
@@ -28,7 +28,7 @@ WHERE v.status = 'ACTIVE'
 ORDER BY distance_m, v.id
 LIMIT 50;
 
--- 2. Tìm theo tên không dấu
+-- 2. Accent-insensitive name search
 \echo '== 2. Tim ten khong dau "man mat"'
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
 SELECT v.id, v.slug, word_similarity(search_text('man mat'), search_text(v.name)) AS relevance
@@ -40,7 +40,7 @@ WHERE v.status = 'ACTIVE'
 ORDER BY relevance DESC, v.name, v.id
 LIMIT 50;
 
--- 3. Lọc 5 người, giá <= 120k, tối thứ 6 19:00 - 23:00 (quán phải mở suốt khung giờ)
+-- 3. 5 people, <= 120k, Friday 19:00 - 23:00 (open for the whole window)
 \echo '== 3. Loc so nguoi + gia + khung gio'
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
 SELECT v.id, v.slug, p.price_from
@@ -63,13 +63,13 @@ WHERE v.status = 'ACTIVE'
 ORDER BY p.price_from NULLS LAST, v.name
 LIMIT 50;
 
--- 4. Quán đang mở lúc 01:00 sáng (giờ qua đêm)
+-- 4. Open at 01:00 (overnight hours)
 \echo '== 4. Dang mo luc 01:00'
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
 SELECT v.id FROM venues v
 WHERE v.status = 'ACTIVE' AND venue_open_at(v.id, timestamp '2026-12-11 01:00');
 
--- 5. Trang chi tiết: quán theo slug + bảng giá đang hiệu lực
+-- 5. Detail page: venue by slug + active price list
 \echo '== 5. Chi tiet quan'
 EXPLAIN (ANALYZE, BUFFERS, COSTS OFF)
 SELECT v.id, pl.id AS price_list_id, r.price_per_hour

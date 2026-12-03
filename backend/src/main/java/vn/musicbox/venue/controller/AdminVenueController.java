@@ -29,7 +29,7 @@ import vn.musicbox.venue.dto.AdminVenueDtos.VenueEditView;
 import vn.musicbox.venue.dto.AdminVenueDtos.VenueForm;
 import vn.musicbox.venue.service.VenueAdminService;
 
-/** Quản trị quán: danh sách mọi trạng thái, thêm, sửa, nhập CSV. */
+/** Venue admin: list in any status, create, edit, CSV import. */
 @RestController
 @PreAuthorize("hasRole('ADMIN')")
 @Validated
@@ -69,7 +69,7 @@ public class AdminVenueController {
         return admin.chains();
     }
 
-    /** Chạy thử (mặc định) chỉ trả báo cáo; ghi thật mà tệp còn lỗi thì trả 400 kèm báo cáo, không ghi dòng nào. */
+    /** Dry run (default) returns only the report; a real import with errors returns 400 with the report and writes nothing. */
     @PostMapping(path = "/api/admin/venues/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<ImportReport> importCsv(@RequestParam("file") MultipartFile file,
             @RequestParam(defaultValue = "true") boolean dryRun) throws IOException {
