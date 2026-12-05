@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import NotificationSettings from "@/components/account/NotificationSettings";
 import FormField, { FormMessage, SubmitButton } from "@/components/auth/FormField";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
@@ -9,7 +10,7 @@ import type { User } from "@/lib/types/auth";
 
 type Feedback = { tone: "error" | "success"; text: string } | null;
 
-/** Account page: display name, phone, password change. */
+/** Account page: display name, phone, notification channels, password change. */
 export default function AccountPanel() {
   const { status, user } = useAuth();
   const router = useRouter();
@@ -26,6 +27,7 @@ export default function AccountPanel() {
     <div className="flex flex-col gap-10">
       <AccountSummary user={user} />
       <ProfileForm user={user} />
+      <NotificationSettings />
       <PasswordForm />
     </div>
   );

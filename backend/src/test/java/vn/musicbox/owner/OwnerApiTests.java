@@ -72,7 +72,7 @@ class OwnerApiTests {
             jdbc.sql("DELETE FROM sources WHERE venue_id IN (" + ids + ")").update();
             jdbc.sql("DELETE FROM venues WHERE id IN (" + ids + ")").update();
         }
-        jdbc.sql("DELETE FROM jobs WHERE type IN ('send_email', 'read_post')").update();
+        jdbc.sql("DELETE FROM jobs WHERE type IN ('send_notification', 'read_post')").update();
         venues.clear();
     }
 
@@ -121,7 +121,7 @@ class OwnerApiTests {
                 .query(String.class).single()).startsWith("REJECTED:");
         assertThat(notifications(a.id)).singleElement().asString().contains("đã được duyệt");
         assertThat(notifications(b.id)).singleElement().asString().contains("không được duyệt");
-        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_email' AND payload ->> 'notificationId' IN "
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_notification' AND payload ->> 'notificationId' IN "
                 + "(SELECT id::text FROM notifications WHERE user_id IN (?, ?))").params(a.id, b.id)
                 .query(Long.class).single()).isEqualTo(2);
         assertThat(auditCount("CLAIM_APPROVED", claimA)).isEqualTo(1);

@@ -71,7 +71,7 @@ export default function NotificationList() {
         ))}
       </ul>
       <p className="text-xs text-zinc-500">
-        Thông báo cũng được gửi qua email. <Link href="/account" className="underline">Tài khoản</Link>
+        Thông báo cũng được gửi qua email, và qua thông báo đẩy hoặc Telegram nếu bạn bật trong <Link href="/account" className="underline">Tài khoản</Link>
       </p>
     </div>
   );

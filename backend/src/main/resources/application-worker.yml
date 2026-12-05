@@ -19,6 +19,9 @@ spring:
       mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
       mail.smtp.connectiontimeout: 10000
       mail.smtp.timeout: 10000
+      # EHLO name and Message-ID domain; without them JavaMail reverse-resolves this host (~5 s on some machines)
+      mail.smtp.localhost: ${SMTP_HELO_NAME:musicbox.local}
+      mail.from: ${SMTP_FROM:Music Box Ha Noi <no-reply@musicbox.local>}
   ai:
     model:
       chat: ${LLM_PROVIDER:google-genai}    # Spring AI chat model id: google-genai, openai, anthropic...
@@ -37,3 +40,9 @@ musicbox:
     base-url: https://nominatim.openstreetmap.org
     # Nominatim requires an identifying User-Agent; adding the operator's contact is recommended
     user-agent: ${NOMINATIM_USER_AGENT:musicbox-hanoi/0.1}
+  push:
+    private-key: ${VAPID_PRIVATE_KEY:}
+  telegram:
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    api-url: https://api.telegram.org
+    poll-timeout: 25s           # getUpdates long polling

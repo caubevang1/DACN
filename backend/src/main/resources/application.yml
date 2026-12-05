@@ -47,3 +47,10 @@ musicbox:
     secret-key: ${S3_SECRET_KEY:musicbox_dev}
     bucket: ${S3_BUCKET:musicbox}
     region: ${S3_REGION:us-east-1}
+  push:
+    # VAPID key pair (base64url), from `npx web-push generate-vapid-keys`; empty = Web Push off
+    public-key: ${VAPID_PUBLIC_KEY:}
+    subject: ${VAPID_SUBJECT:mailto:admin@example.com}
+  telegram:
+    # bot from @BotFather; empty = Telegram off (link button hidden, channel SKIPPED)
+    bot-username: ${TELEGRAM_BOT_USERNAME:}

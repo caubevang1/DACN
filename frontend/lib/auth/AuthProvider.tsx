@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, apiBlob, apiRequest } from "@/lib/api/client";
 import type { AuthResponse, User } from "@/lib/types/auth";
+import { currentPushSubscription, subscriptionPath } from "@/lib/push";
 
 type Status = "loading" | "authenticated" | "anonymous";
 
@@ -92,6 +93,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
+      // a shared browser must stop receiving this account's notifications
+      const sub = await currentPushSubscription().catch(() => null);
+      if (sub && tokenRef.current) {
+        await apiRequest<void>(subscriptionPath(sub), { method: "DELETE", accessToken: tokenRef.current }).catch(() => {});
+        await sub.unsubscribe().catch(() => false);
+      }
       await apiRequest<void>("/auth/logout", { method: "POST" });
     } finally {
       clearSession();

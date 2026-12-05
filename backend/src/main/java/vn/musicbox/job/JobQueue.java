@@ -60,6 +60,22 @@ public class JobQueue {
                 .optional();
     }
 
+    /**
+     * Queues a frequent recurring job on one reused row (dedup key = type): a finished run is set PENDING again,
+     * a pending or running one is left alone. Keeps a per-minute job from adding a row every minute.
+     */
+    public void rearm(String type) {
+        jdbc.sql("""
+                INSERT INTO jobs (type, run_at, dedup_key) VALUES (:type, :now, :type)
+                ON CONFLICT (dedup_key) DO UPDATE
+                    SET status = 'PENDING', run_at = :now, attempts = 0, locked_until = NULL, last_error = NULL
+                    WHERE jobs.status IN ('DONE', 'FAILED')
+                """)
+                .param("type", type)
+                .param("now", now())
+                .update();
+    }
+
     /** Whether a job of this type with this parameter is pending or running. */
     public boolean hasOpen(String type, String payloadKey, Object payloadValue) {
         return jdbc.sql("""

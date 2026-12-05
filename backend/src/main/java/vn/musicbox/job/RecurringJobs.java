@@ -22,7 +22,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 public class RecurringJobs {
 
     private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH");
-
     private final JobQueue jobs;
     private final Clock clock;
 
@@ -35,5 +34,11 @@ public class RecurringJobs {
     void ownerFollowUp() {
         String hour = LocalDateTime.now(clock).format(HOUR);
         jobs.enqueue(JobTypes.OWNER_FOLLOW_UP, Map.of(), JobTypes.OWNER_FOLLOW_UP + ":" + hour);
+    }
+
+    /** One reused row instead of a row per minute; the poll loop picks it up within its interval. */
+    @Scheduled(initialDelayString = "PT10S", fixedDelayString = "PT1M")
+    void bookingTick() {
+        jobs.rearm(JobTypes.BOOKING_TICK);
     }
 }

@@ -112,6 +112,33 @@
 			<artifactId>postgresql</artifactId>
 			<!-- compile scope: the worker uses PGConnection.getNotifications() for LISTEN jobs -->
 		</dependency>
+		<!-- Web Push (VAPID + RFC 8291 payload encryption) -->
+		<dependency>
+			<groupId>nl.martijndwars</groupId>
+			<artifactId>web-push</artifactId>
+			<version>5.1.1</version>
+			<exclusions>
+				<exclusion>
+					<groupId>org.bouncycastle</groupId>
+					<artifactId>bcprov-jdk15on</artifactId>
+				</exclusion>
+				<!-- only PushAsyncService uses it; PushService runs on httpasyncclient -->
+				<exclusion>
+					<groupId>org.asynchttpclient</groupId>
+					<artifactId>async-http-client</artifactId>
+				</exclusion>
+				<!-- CLI only -->
+				<exclusion>
+					<groupId>com.beust</groupId>
+					<artifactId>jcommander</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>org.bouncycastle</groupId>
+			<artifactId>bcprov-jdk18on</artifactId>
+			<version>1.80</version>
+		</dependency>
 
 		<!-- Tests -->
 		<dependency>

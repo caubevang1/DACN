@@ -14,7 +14,7 @@ public final class AuthDtos {
     }
 
     /** Vietnamese mobile number: 0xxxxxxxxx or +84xxxxxxxxx (optional). */
-    static final String PHONE_REGEX = "^(0|\\+84)[0-9]{9}$";
+    public static final String PHONE_REGEX = "^(0|\\+84)[0-9]{9}$";
 
     public record RegisterRequest(
             @NotBlank(message = "Vui lòng nhập email")

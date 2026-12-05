@@ -36,6 +36,9 @@ export default function SiteHeader() {
                   Quán của tôi
                 </Link>
               )}
+              <Link href="/booking" className="hover:underline">
+                Đơn của tôi
+              </Link>
               <NotificationBell />
               <Link href="/account" className="font-medium hover:underline">
                 {user.displayName}

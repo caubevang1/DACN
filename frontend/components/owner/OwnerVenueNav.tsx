@@ -10,6 +10,7 @@ export default function OwnerVenueNav() {
   if (!venueId) return null;
   const base = `/owner/venues/${venueId}`;
   const links = [
+    { href: `${base}/schedule`, label: "Lịch đặt" },
     { href: base, label: "Thông tin và bảng giá" },
     { href: `${base}/submit`, label: "Gửi bài mới" },
     { href: `${base}/confirm`, label: "Xác nhận thay đổi" },

@@ -77,6 +77,14 @@ function VenueView({ venue }: { venue: VenueDetail }) {
             </a>
           )}
         </div>
+        {!closed && venue.hasOwner && venue.priceList && (
+          <Link
+            href={`/venues/${venue.slug}/book`}
+            className="mt-2 self-start rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
+          >
+            Đặt phòng
+          </Link>
+        )}
       </header>
 
       {venue.events.length > 0 && (

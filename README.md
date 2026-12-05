@@ -2,7 +2,7 @@
 
 Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất), chủ quán (nhận quán, cổng chủ quán, gửi bài mới và xác nhận từng thay đổi, yêu cầu gỡ thông tin, thông báo trong ứng dụng và email, PWA nhận chia sẻ trên Android); đặt phòng đang được xây dựng.
+> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất), chủ quán (nhận quán, cổng chủ quán, gửi bài mới và xác nhận từng thay đổi, yêu cầu gỡ thông tin, thông báo trong ứng dụng và email, PWA nhận chia sẻ trên Android), đặt phòng (lưới phòng × giờ, chống đặt trùng, chủ quán xác nhận đơn) và thông báo qua Web Push, Telegram, email.
 
 ## Tính năng
 
@@ -17,7 +17,7 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 - Nhận quán bằng giấy tờ xác minh
 - Quản lý thông tin, giờ mở cửa, phòng và bảng giá
 - Xác nhận hoặc từ chối đơn, ghi khách đến trực tiếp, khóa khung giờ
-- Nhận thông báo trong ứng dụng và qua email (Web Push, Telegram sẽ bổ sung)
+- Nhận thông báo đơn mới trong ứng dụng, qua thông báo đẩy (Web Push), Telegram và email
 - Gửi bài đăng mới (hoặc chia sẻ thẳng từ ứng dụng Facebook trên Android); hệ thống tự trích xuất thay đổi để chủ quán xác nhận từng dòng
 - Yêu cầu gỡ thông tin về quán
 
@@ -124,7 +124,7 @@ docker compose up -d
 ```
 
 Lần chạy đầu, API Server dùng Flyway tạo lược đồ; profile `dev` nạp thêm dữ liệu mẫu ở `database/seed`.
-Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`. Để chạy dev chỉ cần điền `GEMINI_API_KEY` (nên đặt thêm `JWT_SECRET`); các biến khác trong `.env.example` đã có giá trị mặc định hoặc chưa dùng tới.
+Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`. Để chạy dev chỉ cần điền `GEMINI_API_KEY` (nên đặt thêm `JWT_SECRET`); khóa VAPID và Telegram là tùy chọn, các biến khác trong `.env.example` đã có giá trị mặc định hoặc chưa dùng tới.
 
 **Đổi nhà cung cấp mô hình:** các handler chỉ gọi `LlmGateway`; `SpringAiLlmGateway` lo phần chung (prompt, ảnh, đọc JSON), phần riêng của nhà cung cấp nằm trong một lớp `LlmProvider` (hiện có `GeminiProvider`). Thêm nhà cung cấp khác (OpenAI, Anthropic...) = thêm starter Spring AI tương ứng vào `pom.xml`, viết một lớp `LlmProvider` trong `llm/provider`, rồi đặt `LLM_PROVIDER` (ví dụ `openai`).
 Trên Windows dùng `mvnw.cmd` nếu chạy bằng PowerShell hoặc CMD.
@@ -159,6 +159,22 @@ Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@ex
   - Sau 3 ngày chưa xác nhận, hệ thống nhắc một lần; sau 7 ngày, đề xuất chuyển sang hàng chờ quản trị viên (tác vụ `owner_follow_up` chạy mỗi giờ).
 - Người dùng khác nhận quán từ trang quán ("Bạn là chủ quán này?"), kèm ảnh hoặc PDF bằng chứng. Quản trị viên duyệt ở **Quản trị → Nhận quán**; yêu cầu gỡ thông tin xử lý ở **Quản trị → Yêu cầu gỡ**.
 - Mỗi thông báo trong ứng dụng cũng được gửi email. Khi chạy dev, email nằm trong Mailpit (http://localhost:8025). Để `SMTP_HOST` trống thì bỏ qua gửi email.
+
+**Thử đặt phòng:**
+- Đăng nhập `khach@example.com`, mở trang quán mẫu, bấm **Đặt phòng**. Lưới có mỗi hàng là một phòng, mỗi cột là một giờ; ô trống ghi giá mỗi giờ. Bấm các ô liền nhau trên cùng một hàng, bấm **Tiếp tục** để xem giá chi tiết (khung vắt qua mốc đổi giá được tách dòng), rồi gửi đơn.
+- Đơn ở trạng thái chờ và giữ chỗ 15 phút; mỗi tài khoản có tối đa 2 đơn chờ. Hai người đặt cùng một ô thì chỉ một đơn thành công, người còn lại nhận thông báo "vừa có người đặt" và lưới tự tải lại.
+- Chủ quán (`chuquan@example.com`) mở **Quán của tôi → Lịch đặt**: xác nhận hoặc từ chối đơn chờ; bấm một khối đơn để xem SĐT, giá, gia hạn hoặc hủy; bấm ô trống để ghi khách đến trực tiếp hoặc khóa khung giờ.
+- Tác vụ `booking_tick` chạy mỗi phút: nhắc chủ quán khi đơn chờ quá 10 phút, tự hủy đơn quá 15 phút chưa xác nhận, chuyển đơn đã qua giờ sang hoàn thành. Đơn của khách xem ở **Đơn của tôi**.
+
+**Thông báo đẩy và Telegram** (bật trong trang **Tài khoản → Nhận thông báo**; thiếu cấu hình thì kênh đó được bỏ qua, các kênh khác vẫn chạy):
+- Web Push: tạo cặp khóa VAPID rồi điền `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` vào `.env`, khởi động lại API Server và Worker.
+
+  ```bash
+  npx web-push generate-vapid-keys
+  ```
+
+  Chrome và Edge trên máy tính nhận được thông báo khi chạy ở `http://localhost:3000`. Điện thoại cần HTTPS (dùng tunnel như phần PWA bên dưới); trên iPhone (iOS 16.4 trở lên) phải thêm trang vào Màn hình chính rồi mở từ đó.
+- Telegram: nhắn @BotFather lệnh `/newbot` để tạo bot, điền token vào `TELEGRAM_BOT_TOKEN` và tên bot (không có `@`) vào `TELEGRAM_BOT_USERNAME`. Worker nhận tin nhắn bằng long polling nên không cần địa chỉ công khai. Trong trang Tài khoản bấm **Kết nối Telegram**, Telegram mở bot, bấm **Start** là xong.
 
 **PWA và chia sẻ từ Android:** trang có manifest và service worker nên cài được như ứng dụng. Trên Android, sau khi cài, "Music Box" xuất hiện trong menu Chia sẻ: chia sẻ bài hoặc ảnh từ Facebook sẽ mở trang **Gửi bài mới** đã điền sẵn nội dung. Trình duyệt chỉ cho cài khi trang chạy qua HTTPS (trừ `localhost`), nên muốn thử trên điện thoại thì đưa frontend ra HTTPS, ví dụ:
 
@@ -196,4 +212,6 @@ Chi tiết cơ sở dữ liệu, phân quyền và truy vấn mẫu: [database/R
 - Mật khẩu băm bằng bcrypt. Access token JWT (HS256) sống 15 phút, chỉ giữ trong bộ nhớ trình duyệt; refresh token nằm trong cookie `HttpOnly`, `SameSite=Strict`, giới hạn đường dẫn `/api/auth`, và chỉ lưu mã băm SHA-256 trong cơ sở dữ liệu.
 - Refresh token xoay vòng mỗi lần làm mới; dùng lại token đã thu hồi bị coi là bị đánh cắp và mọi phiên của tài khoản đó bị thu hồi. Đổi mật khẩu đăng xuất mọi thiết bị khác.
 - Ngoài môi trường `dev`, API Server từ chối khởi động nếu thiếu `JWT_SECRET`.
+- Số điện thoại của khách chỉ trả về cho chủ quán của quán được đặt; lịch trống công khai không chứa tên hay SĐT.
+- Khóa riêng VAPID và token Telegram chỉ Worker đọc. Đăng xuất sẽ gỡ đăng ký thông báo đẩy của trình duyệt đó, để máy dùng chung không nhận thông báo của tài khoản cũ.
 - Dữ liệu seed khảo sát chỉ dùng để phát triển và kiểm thử.

@@ -4,6 +4,7 @@ Lược đồ (20 bảng): `backend/src/main/resources/db/migration/`:
 - `V1__init.sql`: 19 bảng
 - `V2__search.sql`: hàm và chỉ mục tra cứu
 - `V3__owner.sql`: bảng `removal_requests` và vài cột cho luồng chủ quán
+- `V4__booking.sql`: quyền cho worker liên kết Telegram và xóa đăng ký push hết hạn, chỉ mục GiST `(room_id, period)` cho lưới lịch
 
 ## Chạy trên máy
 
@@ -31,7 +32,7 @@ Mật khẩu ở trên chỉ dùng cho máy phát triển (đổi trong `.env`);
 |---|---|---|
 | `musicbox` | Flyway | chủ sở hữu lược đồ |
 | `musicbox_api` | profile `api` | đọc ghi mọi bảng nghiệp vụ |
-| `musicbox_worker` | profile `worker` | chỉ đọc dữ liệu chính thức; ghi `sources`, `proposals`, `jobs`, `notifications`; cập nhật vài cột (`sources.result`, `proposals.status`, `proposals.reminded_at`, `notifications.channel_status`, `bookings.status`...) |
+| `musicbox_worker` | profile `worker` | chỉ đọc dữ liệu chính thức; ghi `sources`, `proposals`, `jobs`, `notifications`; cập nhật vài cột (`sources.result`, `proposals.status`, `proposals.reminded_at`, `notifications.channel_status`, `bookings.status`, `users.telegram_*`...); xóa `push_subscriptions` khi dịch vụ push báo đăng ký đã hết hạn |
 
 Worker không ghi được `reviewer_id` nên không thể tự chuyển đề xuất sang `APPROVED`/`REJECTED` (CHECK trên `proposals` chặn).
 
@@ -56,7 +57,7 @@ chủ quán xác nhận từng dòng (API Server) ──► price_lists / events
 ```
 
 1. Bài chủ quán gửi lưu với `kind = OWNER`, `channel = OWNER_SUBMIT` và luôn chạy `read_post`, nên đọc được cả bảng giá lẫn sự kiện. Bài chỉ có đường dẫn bị từ chối, vì không đọc được Facebook.
-2. Worker vẫn không ghi được dữ liệu chính thức. Đề xuất để ở `AWAITING_OWNER`, rồi worker ghi một dòng `notifications` và một tác vụ `send_email` trong cùng transaction.
+2. Worker vẫn không ghi được dữ liệu chính thức. Đề xuất để ở `AWAITING_OWNER`, rồi worker ghi một dòng `notifications` và một tác vụ `send_notification` trong cùng transaction.
 3. Mỗi lần mở trang xác nhận, API Server so lại đề xuất với bảng giá hiện tại (`PriceDiff`, bằng mã, không dùng mô hình) thành các dòng có khóa ổn định: loại phòng + ngày + giờ.
 4. Chủ quán gửi quyết định cho từng dòng: chấp nhận (có thể sửa giá) hoặc bỏ.
 5. Server khóa quán, so `data_version`; lệch thì trả 409 để trang so lại. Sau đó server áp các quyết định lên dữ liệu **hiện tại** và kiểm tra lại bằng `PriceRuleChecker` trước khi ghi.
@@ -74,6 +75,25 @@ Nhận quán (`owner_claims`) và gỡ thông tin (`removal_requests`) đều k�
   - `EVENTS`: xóa sự kiện đang và sắp diễn ra.
 
 Tác vụ khác: `geocode_venue` (chuẩn hóa địa chỉ theo quy tắc, ca khó nhờ Gemini, tra tọa độ bằng Nominatim, đề xuất `ADDRESS`), `scan_duplicates` (cặp quán cách nhau dưới 100 m hoặc trùng số điện thoại; tên thương hiệu gần giống → đề xuất `MERGE` theo quy tắc, vùng lửng mới hỏi Gemini).
+
+## Luồng đặt phòng
+
+```
+khách chọn ô ──► POST /api/bookings ──► bookings (PENDING, giữ 15 phút) + thông báo NEW_BOOKING cho chủ quán
+chủ quán: xác nhận ──► CONFIRMED │ từ chối / hủy ──► CANCELLED (OWNER_REJECTED / OWNER_CANCELLED)
+booking_tick (mỗi phút): nhắc ở phút 10 · quá hạn ──► CANCELLED (EXPIRED) · qua giờ kết thúc ──► COMPLETED
+```
+
+1. Tạo đơn chạy trong một transaction:
+   - Khóa dòng `users` của khách (`FOR UPDATE`), rồi đếm đơn chờ còn hạn; tối đa 2 đơn.
+   - Kiểm tra bước 30 phút, thời lượng tối thiểu, giờ mở cửa bằng `venue_open_during`.
+   - Tính giá theo từng đoạn 30 phút với luật giá của loại phòng (luật qua đêm thuộc ngày bắt đầu). Các đoạn liền nhau cùng mức gộp thành dòng `price_detail`.
+   - Trước khi thêm, các đơn chờ đã quá hạn của phòng đó được hủy ngay, vì exclusion constraint vẫn tính chúng.
+2. Hai yêu cầu cùng khung giờ: exclusion constraint `bookings_no_overlap` chặn đơn thứ hai, lỗi `23P01` trả 409 `SLOT_TAKEN`.
+3. Một đơn được tính là đang giữ chỗ khi `CONFIRMED`, hoặc `PENDING` với `expires_at > now()`. Khách đến trực tiếp (`WALK_IN`) và khung khóa (`BLOCK`) là đơn `CONFIRMED` không có `user_id`.
+4. Gia hạn đổi `upper(period)` và tính lại giá; chồng lên đơn sau cũng trả 409.
+5. Tác vụ `booking_tick` dùng lại một dòng `jobs` (khóa chống trùng cố định, mỗi phút chuyển lại sang `PENDING`) thay vì thêm dòng mới mỗi phút. Worker chỉ có quyền đổi `bookings.status` và `cancel_reason`.
+6. Mỗi thông báo tạo một tác vụ `send_notification`. Worker gửi lần lượt qua push, Telegram rồi email, và ghi kết quả từng kênh vào `notifications.channel_status` (`SENT`, `SKIPPED`, `FAILED`). Khi chạy lại, kênh đã `SENT` hoặc `SKIPPED` được bỏ qua. Dịch vụ push trả 404/410 thì đăng ký đó bị xóa.
 
 ## Dữ liệu seed (chỉ dev)
 

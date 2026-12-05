@@ -33,7 +33,8 @@ import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 import vn.musicbox.llm.LlmResults.RoomTypeItem;
 import vn.musicbox.llm.LlmResults.RuleItem;
-import vn.musicbox.notification.worker.SendEmailHandler;
+import vn.musicbox.notification.channel.EmailChannel;
+import vn.musicbox.notification.worker.SendNotificationHandler;
 
 /** Owner posts, follow-up reminders and email delivery, running as musicbox_worker. */
 @WorkerIntegrationTest
@@ -108,7 +109,7 @@ class OwnerWorkerTests {
         assertThat(n.get("type")).isEqualTo("CHANGES_TO_CONFIRM");
         assertThat((String) n.get("content")).contains("có thay đổi về bảng giá và 1 sự kiện mới");
         assertThat(n.get("link")).isEqualTo("/owner/venues/" + venue + "/confirm");
-        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_email' AND payload ->> 'notificationId' = ?")
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_notification' AND payload ->> 'notificationId' = ?")
                 .param(String.valueOf(n.get("id"))).query(Long.class).single()).isEqualTo(1);
     }
 
@@ -160,18 +161,19 @@ class OwnerWorkerTests {
         long id = owner.sql("""
                 INSERT INTO notifications (user_id, type, content, link) VALUES (?, 'CHANGES_TO_CONFIRM', 'Có 2 thay đổi', '/owner')
                 RETURNING id""").param(ownerId).query(Long.class).single();
-        run(JobTypes.SEND_EMAIL, "notificationId", id);   // SMTP_HOST is empty in tests
+        run(JobTypes.SEND_EMAIL, "notificationId", id);   // legacy job type; SMTP_HOST is empty in tests
         assertThat(emailStatus(id)).isEqualTo("SKIPPED");
 
         List<SimpleMailMessage> sent = new ArrayList<>();
-        SendEmailHandler handler = handler(new JavaMailSenderImpl() {
+        SendNotificationHandler handler = handler(new JavaMailSenderImpl() {
             @Override
             public void send(SimpleMailMessage... messages) {
                 sent.addAll(List.of(messages));
             }
         });
-        Job job = new Job(1, JobTypes.SEND_EMAIL, tools.jackson.databind.json.JsonMapper.builder().build()
+        Job job = new Job(1, JobTypes.SEND_NOTIFICATION, tools.jackson.databind.json.JsonMapper.builder().build()
                 .valueToTree(Map.of("notificationId", id)), 1);
+        resetChannels(id);
         handler.handle(job);
         assertThat(emailStatus(id)).isEqualTo("SENT");
         assertThat(sent).singleElement().satisfies(m -> {
@@ -179,13 +181,16 @@ class OwnerWorkerTests {
             assertThat(m.getSubject()).contains("chờ bạn xác nhận");
             assertThat(m.getText()).contains("Có 2 thay đổi").contains("https://musicbox.test/owner");
         });
+        handler.handle(job);                              // a retry does not send it again
+        assertThat(sent).hasSize(1);
 
-        SendEmailHandler failing = handler(new JavaMailSenderImpl() {
+        SendNotificationHandler failing = handler(new JavaMailSenderImpl() {
             @Override
             public void send(SimpleMailMessage... messages) {
                 throw new MailSendException("connection refused");
             }
         });
+        resetChannels(id);
         assertThatThrownBy(() -> failing.handle(job))
                 .isInstanceOfSatisfying(JobFailedException.class, e -> assertThat(e.retryable()).isTrue());
         assertThat(emailStatus(id)).isEqualTo("FAILED");
@@ -193,9 +198,14 @@ class OwnerWorkerTests {
 
     // ---------------------------------------------------------------- helpers
 
-    private SendEmailHandler handler(JavaMailSender sender) {
+    private SendNotificationHandler handler(JavaMailSender sender) {
         var provider = new StaticListableBeanFactory(Map.of("mailSender", sender)).getBeanProvider(JavaMailSender.class);
-        return new SendEmailHandler(jdbc, provider, "localhost", "no-reply@musicbox.test", "https://musicbox.test/");
+        EmailChannel email = new EmailChannel(provider, "localhost", "no-reply@musicbox.test", "https://musicbox.test/");
+        return new SendNotificationHandler(jdbc, List.of(email), tools.jackson.databind.json.JsonMapper.builder().build());
+    }
+
+    private void resetChannels(long notificationId) {
+        owner.sql("UPDATE notifications SET channel_status = '{}' WHERE id = ?").param(notificationId).update();
     }
 
     private static PriceListResult price(int smallRoom) {
