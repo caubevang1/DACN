@@ -1,5 +1,5 @@
 import type { PriceList } from "@/lib/types/venue";
-import { formatDate, formatDays, formatPrice, formatTimeRange } from "@/lib/venue/format";
+import { formatDate, formatDays, formatPrice, formatTimeRange, fromFanpage } from "@/lib/venue/format";
 
 const ORIGIN_LABEL: Record<PriceList["origin"], string> = {
   AI: "Hệ thống đọc từ nguồn, quản trị viên đã duyệt",
@@ -19,6 +19,7 @@ const SOURCE_LABEL: Record<string, string> = {
 /** Price table by room type, always with source and confirmation date. */
 export default function PriceTable({ priceList }: { priceList: PriceList }) {
   const { source } = priceList;
+  const fanpage = priceList.origin === "AI" && fromFanpage(source?.channel);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -26,7 +27,13 @@ export default function PriceTable({ priceList }: { priceList: PriceList }) {
           Xác nhận ngày <strong>{formatDate(priceList.confirmedAt)}</strong>
         </span>
         <span className="text-zinc-400">·</span>
-        <span className="text-zinc-600 dark:text-zinc-400">{ORIGIN_LABEL[priceList.origin]}</span>
+        {fanpage ? (
+          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">
+            Từ fanpage · chưa được quán xác nhận
+          </span>
+        ) : (
+          <span className="text-zinc-600 dark:text-zinc-400">{ORIGIN_LABEL[priceList.origin]}</span>
+        )}
         {priceList.stale && (
           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
             Có thể đã thay đổi
@@ -80,7 +87,7 @@ export default function PriceTable({ priceList }: { priceList: PriceList }) {
           <>
             {" · "}
             <a href={source.url} target="_blank" rel="noopener noreferrer nofollow" className="underline">
-              xem nguồn
+              {fanpage ? "xem bài gốc" : "xem nguồn"}
             </a>
           </>
         )}

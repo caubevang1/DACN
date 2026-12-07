@@ -9,7 +9,7 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 **Người dùng**
 - Xem quán trên bản đồ và danh sách, tìm quán gần vị trí hiện tại
 - Lọc theo giá mỗi giờ, số người, khung giờ, quán đang mở cửa
-- Tìm kiếm bằng câu tự nhiên, ví dụ "phòng cho 6 người dưới 200k ở Cầu Giấy"
+- Tìm kiếm bằng câu tự nhiên ngay trong ô tìm quán, ví dụ "6 người dưới 200k ở Cầu Giấy tối nay"; hệ thống ghi rõ đã hiểu những gì và cho bỏ từng điều kiện
 - Xem bảng giá theo nhóm ngày, khung giờ, loại phòng; mỗi mức giá kèm nguồn và ngày xác nhận
 - Xem lịch trống, đặt phòng, theo dõi và hủy đơn
 
@@ -22,7 +22,7 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 - Yêu cầu gỡ thông tin về quán
 
 **Quản trị viên**
-- Nhập nguồn dữ liệu (ảnh bảng giá, bài đăng, danh sách quán)
+- Nhập nguồn dữ liệu (ảnh bảng giá, bài đăng, danh sách quán); fanpage của quán được thu thập tự động hai lần mỗi ngày
 - Duyệt đề xuất do AI sinh ra, xem cạnh nguồn gốc
 - Duyệt yêu cầu nhận quán và yêu cầu gỡ thông tin, theo dõi và chạy lại tác vụ lỗi
 
@@ -31,6 +31,7 @@ Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại H
 - **AI luôn có người duyệt.** Mọi kết quả AI đi qua một đường: nguồn → tác vụ → đề xuất → duyệt → dữ liệu chính thức. Worker kết nối cơ sở dữ liệu bằng một role không có quyền ghi bảng chính thức, nên kể cả khi mã nguồn lỗi, kết quả AI cũng không thể bỏ qua bước duyệt.
 - **Chống đặt trùng ở tầng cơ sở dữ liệu.** Đơn đặt lưu khoảng thời gian `tstzrange` với exclusion constraint; hai yêu cầu đặt cùng lúc thì chỉ một đơn thành công.
 - **Hàng đợi tác vụ trong PostgreSQL.** Dùng `FOR UPDATE SKIP LOCKED` và `LISTEN/NOTIFY`, không cần message broker riêng.
+- **Tìm bằng câu: quy tắc trước, AI sau.** Bộ phân tích quy tắc hiểu số người, giá, phường, ngày giờ; chỉ khi câu còn phần chưa hiểu mới gọi mô hình ngôn ngữ (giới hạn 3 giây, có bộ nhớ đệm và giới hạn lượt). Kết quả AI được kiểm tra theo danh sách cho phép rồi chuyển thành bộ lọc thường, không bao giờ thành SQL; lỗi hoặc quá giờ thì tìm theo từ khóa.
 - **Tìm kiếm địa lý.** PostGIS cho tìm quán gần, `pg_trgm` và `unaccent` cho tìm theo tên không dấu. Giờ mở cửa qua đêm, mở 24 giờ và khung giá vắt qua nửa đêm được xử lý bằng hàm SQL (`venue_open_at`, `venue_open_during`, `price_rule_overlaps`).
 
 ## Công nghệ
@@ -149,6 +150,10 @@ npm run dev
 Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
 
 **Thử pipeline AI:** đăng nhập `admin@example.com`, vào **Quản trị → Nguồn**, chọn quán, tải lên một ảnh bảng giá. Vài giây sau (khoảng 8–10 giây với Gemini Flash) nguồn hiện "Có thông tin mới" kèm nút **Duyệt**. Trang duyệt đặt ảnh gốc cạnh bảng giá đề xuất, tô màu khung giá mới hoặc đổi giá; sửa được trước khi duyệt. Duyệt xong, trang quán hiện giá mới kèm nguồn và ngày đăng. Trang **Tác vụ** liệt kê tác vụ lỗi và cho chạy lại.
+
+**Thử tìm bằng câu:** gõ vào ô tìm quán ở trang chủ, ví dụ `6 người dưới 200k ở Cầu Giấy`, `nhóm 10 người tối mai từ 8h đến 10h`, `quán rẻ đang mở gần tôi`. Dòng **Đã hiểu** liệt kê các điều kiện, bấm × để bỏ từng cái; bảng bộ lọc bên dưới cũng được điền sẵn để sửa tiếp. Câu thường do quy tắc hiểu ngay; câu khó hơn mới nhờ Gemini (ghi "nhờ AI"). Gõ tên quán thì vẫn tìm theo tên như cũ. API Server cần `GEMINI_API_KEY` cho phần AI; thiếu thì phần chưa hiểu được tìm theo từ khóa.
+
+**Thử thu thập fanpage:** tạo tài khoản Apify, lấy API token điền vào `APIFY_TOKEN` trong `.env`, khởi động lại Worker. Vào **Quản trị → Fanpage**, bấm **Thu thập ngay** ở một quán (một lượt mất khoảng 1–3 phút). Worker chỉ lấy bài của chính trang (không lấy bình luận), lần đầu lấy bài trong 14 ngày gần nhất, các lần sau lấy bài mới hơn lần trước. Mỗi bài thành một nguồn rồi đi qua pipeline đọc bài như bài tải lên tay; bài có giá hoặc ưu đãi thành đề xuất ở trang **Đề xuất**. Sau khi duyệt, trang quán ghi "Từ fanpage · chưa được quán xác nhận" kèm link bài gốc. Có token thì worker tự thu thập lúc 07:30 và 19:30 hằng ngày.
 
 **Thử luồng chủ quán:**
 - Đăng nhập `chuquan@example.com` (đã là chủ quán mẫu), vào **Quán của tôi**:

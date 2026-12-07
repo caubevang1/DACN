@@ -183,7 +183,7 @@ public class OwnerConfirmService {
         }
         return proposals.source(p.sourceId())
                 .map(s -> new SourceBrief(s.id(), s.kind(), s.channel(), s.url(), s.contentText(), s.postedAt(),
-                        s.collectedAt(), s.hasFile(), OfficialPage.matches(s.url(), venue.fanpageUrl())))
+                        s.collectedAt(), s.hasFile(), OfficialPage.isOfficial(s.channel(), s.url(), venue.fanpageUrl())))
                 .orElse(null);
     }
 

@@ -203,6 +203,24 @@ export const JOB_TYPE_LABEL: Record<string, string> = {
   scan_duplicates: "Quét quán trùng",
   send_email: "Gửi email thông báo",
   owner_follow_up: "Nhắc chủ quán, chuyển đề xuất quá hạn",
+  crawl: "Thu thập fanpage",
+};
+
+/** GET /api/admin/venue-pages. */
+export type VenuePageRow = {
+  id: number;
+  venueId: number;
+  venueName: string;
+  venueSlug: string;
+  venueStatus: string;
+  pageUrl: string;
+  connected: boolean;
+  lastPostAt: string | null;
+  posts30d: number;
+  lastJobId: number | null;
+  lastJobStatus: JobStatus | null;
+  lastJobError: string | null;
+  lastJobAt: string | null;
 };
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {

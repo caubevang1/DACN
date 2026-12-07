@@ -1,5 +1,6 @@
 package vn.musicbox.worker;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
@@ -10,6 +11,7 @@ import vn.musicbox.llm.LlmResults.AddressResult;
 import vn.musicbox.llm.LlmResults.DuplicateVerdict;
 import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
+import vn.musicbox.llm.LlmResults.SearchIntentResult;
 
 /** Fake model: each test sets the answers; calls are recorded. */
 public class FakeLlmGateway implements LlmGateway {
@@ -18,6 +20,7 @@ public class FakeLlmGateway implements LlmGateway {
     public BiFunction<String, VenueContext, PostResult> post;
     public BiFunction<VenueBrief, VenueBrief, DuplicateVerdict> duplicate;
     public Function<String, AddressResult> address;
+    public Function<String, SearchIntentResult> search;
     public final List<String> calls = new ArrayList<>();
 
     public void reset() {
@@ -25,6 +28,7 @@ public class FakeLlmGateway implements LlmGateway {
         post = null;
         duplicate = null;
         address = null;
+        search = null;
         calls.clear();
     }
 
@@ -55,6 +59,12 @@ public class FakeLlmGateway implements LlmGateway {
     public AddressResult normalizeAddress(String venueName, String rawAddress, String ward) {
         calls.add("address:" + rawAddress);
         return require(address).apply(rawAddress);
+    }
+
+    @Override
+    public SearchIntentResult parseSearch(String sentence, List<String> wards, LocalDateTime now) {
+        calls.add("search:" + sentence);
+        return require(search).apply(sentence);
     }
 
     private static <T> T require(T f) {

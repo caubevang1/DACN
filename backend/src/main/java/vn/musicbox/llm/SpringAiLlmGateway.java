@@ -1,8 +1,10 @@
 package vn.musicbox.llm;
 
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.ai.chat.messages.UserMessage;
@@ -22,6 +24,7 @@ import vn.musicbox.llm.LlmResults.AddressResult;
 import vn.musicbox.llm.LlmResults.DuplicateVerdict;
 import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
+import vn.musicbox.llm.LlmResults.SearchIntentResult;
 
 /**
  * Provider-neutral model adapter over Spring AI's {@link ChatModel}: text + image prompt, JSON output
@@ -29,7 +32,7 @@ import vn.musicbox.llm.LlmResults.PriceListResult;
  * Calls ChatModel directly (not ChatClient) so post text is never parsed as a template.
  */
 @Component
-@Profile("worker")
+@Profile({ "api", "worker" })
 public class SpringAiLlmGateway implements LlmGateway {
 
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
@@ -83,6 +86,16 @@ public class SpringAiLlmGateway implements LlmGateway {
                 "address", rawAddress,
                 "ward", StringUtils.hasText(ward) ? ward : "không rõ"));
         return call(text, null, AddressResult.class);
+    }
+
+    @Override
+    public SearchIntentResult parseSearch(String sentence, List<String> wards, LocalDateTime now) {
+        String text = Prompts.render(Prompts.PARSE_SEARCH, Map.of(
+                "now", now.format(DateTimeFormatter.ofPattern("EEEE dd/MM/yyyy HH:mm", Locale.of("vi", "VN"))),
+                "today", now.toLocalDate().toString(),
+                "wards", String.join("; ", wards),
+                "sentence", sentence));
+        return call(text, null, SearchIntentResult.class);
     }
 
     private <T> T call(String text, ImageInput image, Class<T> type) {

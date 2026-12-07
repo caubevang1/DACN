@@ -14,7 +14,7 @@ import vn.musicbox.llm.LlmProvider;
 
 /** Google Gemini via spring-ai-starter-model-google-genai (LLM_PROVIDER=google-genai, the default). */
 @Component
-@Profile("worker")
+@Profile({ "api", "worker" })
 @ConditionalOnProperty(name = "musicbox.llm.provider", havingValue = "google-genai", matchIfMissing = true)
 public class GeminiProvider implements LlmProvider {
 
@@ -34,7 +34,7 @@ public class GeminiProvider implements LlmProvider {
 
     @Override
     public Optional<String> missingConfig() {
-        return StringUtils.hasText(apiKey) ? Optional.empty() : Optional.of("Chưa cấu hình GEMINI_API_KEY cho worker");
+        return StringUtils.hasText(apiKey) ? Optional.empty() : Optional.of("Chưa cấu hình GEMINI_API_KEY");
     }
 
     @Override

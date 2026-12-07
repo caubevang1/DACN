@@ -51,7 +51,9 @@ public class JobAdminService {
                        j.last_error, j.created_at, v.name AS venue_name
                 FROM jobs j
                 LEFT JOIN sources s ON s.id = CASE WHEN jsonb_exists(j.payload, 'sourceId') THEN (j.payload ->> 'sourceId')::bigint END
-                LEFT JOIN venues v ON v.id = coalesce(s.venue_id,
+                LEFT JOIN venue_pages vp ON vp.id = CASE WHEN jsonb_exists(j.payload, 'venuePageId')
+                        THEN (j.payload ->> 'venuePageId')::bigint END
+                LEFT JOIN venues v ON v.id = coalesce(s.venue_id, vp.venue_id,
                         CASE WHEN jsonb_exists(j.payload, 'venueId') THEN (j.payload ->> 'venueId')::bigint END)
                 WHERE (CAST(:status AS text) IS NULL OR j.status = :status
                        OR (:status = 'OPEN' AND j.status IN ('PENDING', 'RUNNING')))

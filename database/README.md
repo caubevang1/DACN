@@ -48,6 +48,18 @@ sources ──(cùng transaction)──► jobs ──LISTEN/NOTIFY──► Wor
 4. Duyệt (API Server, một transaction): khóa đề xuất và quán, so `data_version` với bản quản trị viên đã xem, áp dụng, tăng `data_version`, ghi `audit_log`. Bảng giá cũ thành `SUPERSEDED`, bảng mới `ACTIVE` với `origin = AI`, `source_id`, `confirmed_at` = ngày đăng nguồn.
 5. Quy tắc 30 ngày: bảng giá chủ quán đăng hoặc xác nhận trong 30 ngày chỉ bị thay bởi bài mới hơn trên fanpage chính thức của quán (`venue_pages`); nguồn khác bị tự từ chối khi bấm duyệt, lý do ghi ở `review_note`.
 
+### Thu thập fanpage
+
+```
+07:30 / 19:30 ──► jobs (crawl, dedup crawl:<quán>:<ngày>:am|pm) ──► Worker ──► Apify ──► sources (APIFY) + jobs (read_post) ──► đề xuất
+```
+
+1. Tác vụ định kỳ của worker thêm một tác vụ `crawl` cho mỗi `venue_pages` của quán `ACTIVE` chưa kết nối Graph API. Khóa chống trùng theo quán, ngày và lượt nên nhiều worker cùng chạy cũng không nhân đôi. Thiếu `APIFY_TOKEN` thì không thêm tác vụ. Quản trị viên bấm **Thu thập ngay** thì khóa là `crawl:manual:<trang>:<phút>`.
+2. `crawl` gọi Apify lấy bài của trang mới hơn `last_post_at` (lần đầu: 14 ngày), chỉ bài của trang, không lấy bình luận. Ảnh đầu tiên của bài (JPG/PNG/WebP, tối đa 10 MB) lưu vào S3.
+3. Mỗi bài mới: một transaction thêm `sources` (`kind = POST`, `channel = APIFY`, `external_post_id`) với `ON CONFLICT (external_post_id) DO NOTHING` và tác vụ `read_post`; bài đã có thì bỏ qua. Cuối cùng cập nhật `venue_pages.last_post_at`. Role worker chỉ cần INSERT `sources`/`jobs` và UPDATE cột `last_post_at`, đã cấp sẵn trong V1.
+4. Lỗi 401/403/402 (token sai, hết hạn mức) là lỗi vĩnh viễn, ghi ở trang Tác vụ và trang Fanpage; lỗi mạng, 5xx thử lại như mọi tác vụ.
+5. Nguồn `APIFY` được coi là bài trên fanpage chính thức khi áp quy tắc 30 ngày. Trang quán ghi "Từ fanpage · chưa được quán xác nhận" cho bảng giá và sự kiện đến từ nguồn này.
+
 ### Chủ quán gửi bài và xác nhận
 
 ```

@@ -5,7 +5,7 @@ server:
 spring:
   ai:
     model:
-      chat: none                # only the worker calls the model
+      chat: ${LLM_PROVIDER:google-genai}   # sentence search only (search module); the worker does the rest
   datasource:
     username: musicbox_api
     password: ${MUSICBOX_API_PASSWORD:api_dev}

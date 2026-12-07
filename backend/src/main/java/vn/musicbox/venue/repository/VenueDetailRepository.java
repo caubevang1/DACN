@@ -95,7 +95,7 @@ public class VenueDetailRepository {
     public Optional<PriceListRow> activePriceList(long venueId) {
         return jdbc.sql("""
                 SELECT pl.id, pl.origin, pl.effective_from, pl.confirmed_at,
-                       s.kind, s.url, s.posted_at, s.collected_at
+                       s.kind, s.channel, s.url, s.posted_at, s.collected_at
                 FROM price_lists pl LEFT JOIN sources s ON s.id = pl.source_id
                 WHERE pl.venue_id = ? AND pl.status = 'ACTIVE'
                 """)
@@ -103,7 +103,7 @@ public class VenueDetailRepository {
                 .query((rs, i) -> {
                     String kind = rs.getString("kind");
                     SourceView source = kind == null ? null
-                            : new SourceView(kind, rs.getString("url"),
+                            : new SourceView(kind, rs.getString("channel"), rs.getString("url"),
                                     rs.getObject("posted_at", OffsetDateTime.class),
                                     rs.getObject("collected_at", OffsetDateTime.class));
                     return new PriceListRow(rs.getLong("id"), rs.getString("origin"),
@@ -129,7 +129,7 @@ public class VenueDetailRepository {
     /** Events not yet ended (end_date >= today), including upcoming ones. */
     public List<EventView> events(long venueId, LocalDate today) {
         return jdbc.sql("""
-                SELECT e.id, e.type, e.title, e.conditions, e.start_date, e.end_date, e.end_guessed, s.url
+                SELECT e.id, e.type, e.title, e.conditions, e.start_date, e.end_date, e.end_guessed, s.url, s.channel
                 FROM events e LEFT JOIN sources s ON s.id = e.source_id
                 WHERE e.venue_id = ? AND e.end_date >= ?
                 ORDER BY e.start_date, e.id
@@ -138,7 +138,7 @@ public class VenueDetailRepository {
                 .query((rs, i) -> new EventView(rs.getLong("id"), rs.getString("type"), rs.getString("title"),
                         rs.getString("conditions"), rs.getObject("start_date", LocalDate.class),
                         rs.getObject("end_date", LocalDate.class), rs.getBoolean("end_guessed"),
-                        rs.getString("url")))
+                        rs.getString("url"), rs.getString("channel")))
                 .list();
     }
 

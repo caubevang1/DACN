@@ -77,7 +77,7 @@ public class VenueSearchRepository {
 
         StringBuilder where = new StringBuilder(" WHERE v.status = 'ACTIVE'");
         if (c.q() != null) {
-            where.append("""
+            where.append(" ").append("""
                      AND (search_text(v.name) LIKE '%' || search_text(:qLike) || '%'
                           OR search_text(:q) <% search_text(v.name)
                           OR search_text(coalesce(v.address_norm, v.address_raw, '')) LIKE '%' || search_text(:qLike) || '%')""");
@@ -105,7 +105,7 @@ public class VenueSearchRepository {
             where.append(" AND venue_open_during(v.id, :wFrom, :wTo)");
         }
         if (c.minPrice() != null || c.maxPrice() != null) {
-            where.append("""
+            where.append(" ").append("""
                      AND EXISTS (SELECT 1 FROM price_lists pl
                                  JOIN price_rules r ON r.price_list_id = pl.id
                                  JOIN room_types rt ON rt.id = r.room_type_id

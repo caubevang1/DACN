@@ -60,7 +60,7 @@ public class SecurityConfig {
                                 "/api/auth/register", "/api/auth/login", "/api/auth/refresh", "/api/auth/logout")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/venues", "/api/venues/**", "/api/chains/**",
-                                "/api/push/public-key")
+                                "/api/push/public-key", "/api/search/parse")
                         .permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())

@@ -46,7 +46,8 @@ export type PriceList = {
   effectiveFrom: string;
   confirmedAt: string;
   stale: boolean;
-  source: { kind: string; url: string | null; postedAt: string | null; collectedAt: string } | null;
+  /** channel APIFY / GRAPH_API = read from the fanpage, not confirmed by the venue. */
+  source: { kind: string; channel: string; url: string | null; postedAt: string | null; collectedAt: string } | null;
   groups: PriceGroup[];
 };
 
@@ -59,6 +60,7 @@ export type VenueEvent = {
   endDate: string;
   endGuessed: boolean;
   sourceUrl: string | null;
+  sourceChannel: string | null;
 };
 
 export type VenueDetail = {

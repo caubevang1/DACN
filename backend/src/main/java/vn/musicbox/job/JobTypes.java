@@ -14,6 +14,8 @@ public final class JobTypes {
     public static final String OWNER_FOLLOW_UP = "owner_follow_up";
     /** Every minute: expire unconfirmed bookings, complete finished ones, remind owners. */
     public static final String BOOKING_TICK = "booking_tick";
+    /** Collects new posts of one fanpage (Apify), then read_post for each. */
+    public static final String CRAWL = "crawl";
 
     private JobTypes() {
     }

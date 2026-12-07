@@ -86,7 +86,9 @@ public final class VenueDtos {
             List<PriceGroup> groups) {
     }
 
-    public record SourceView(String kind, String url, OffsetDateTime postedAt, OffsetDateTime collectedAt) {
+    /** channel: UPLOAD, APIFY, GRAPH_API... (APIFY/GRAPH_API = read from the fanpage, not confirmed by the venue). */
+    public record SourceView(String kind, String channel, String url, OffsetDateTime postedAt,
+            OffsetDateTime collectedAt) {
     }
 
     /** Price rules of one room type. */
@@ -99,7 +101,7 @@ public final class VenueDtos {
     }
 
     public record EventView(long id, String type, String title, String conditions, LocalDate startDate,
-            LocalDate endDate, boolean endGuessed, String sourceUrl) {
+            LocalDate endDate, boolean endGuessed, String sourceUrl, String sourceChannel) {
     }
 
     public record ChainDetail(String slug, String name, List<VenueSummary> venues) {

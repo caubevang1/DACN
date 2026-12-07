@@ -145,7 +145,7 @@ public class ProposalRepository {
 
     public List<EventView> activeEvents(long venueId, LocalDate today) {
         return jdbc.sql("""
-                SELECT e.id, e.type, e.title, e.conditions, e.start_date, e.end_date, e.end_guessed, s.url
+                SELECT e.id, e.type, e.title, e.conditions, e.start_date, e.end_date, e.end_guessed, s.url, s.channel
                 FROM events e LEFT JOIN sources s ON s.id = e.source_id
                 WHERE e.venue_id = ? AND e.end_date >= ?
                 ORDER BY e.start_date, e.id
@@ -153,7 +153,8 @@ public class ProposalRepository {
                 .params(venueId, today)
                 .query((rs, i) -> new EventView(rs.getLong("id"), rs.getString("type"), rs.getString("title"),
                         rs.getString("conditions"), rs.getObject("start_date", LocalDate.class),
-                        rs.getObject("end_date", LocalDate.class), rs.getBoolean("end_guessed"), rs.getString("url")))
+                        rs.getObject("end_date", LocalDate.class), rs.getBoolean("end_guessed"), rs.getString("url"),
+                        rs.getString("channel")))
                 .list();
     }
 

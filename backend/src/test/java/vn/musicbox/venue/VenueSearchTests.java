@@ -87,6 +87,13 @@ class VenueSearchTests {
                 .andExpect(jsonPath("$[*].ward", hasItem("Cầu Giấy")));
     }
 
+    @Test
+    void wardOrNameCombinedWithPrice() throws Exception {
+        // SQL fragments must stay separated ("... = :ward AND EXISTS ...")
+        search("ward=Cầu Giấy&maxPrice=200000&size=200").andExpect(status().isOk());
+        search("q=music&minPrice=10000&size=200").andExpect(status().isOk());
+    }
+
     // ---------------------------------------------------------------- group size, price, time window
 
     @Test

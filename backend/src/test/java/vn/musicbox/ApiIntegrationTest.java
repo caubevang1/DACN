@@ -19,7 +19,12 @@ import org.springframework.test.context.ActiveProfiles;
         "spring.flyway.password=" + TestcontainersConfiguration.OWNER_PASSWORD,
         // load the survey and demo seeds like the dev profile
         "spring.flyway.locations=classpath:db/migration,filesystem:../database/seed",
-        "musicbox.auth.jwt-secret=dGVzdC1zZWNyZXQtZm9yLWp3dC1zaWduaW5nLTMyLWJ5dGVz"
+        "musicbox.auth.jwt-secret=dGVzdC1zZWNyZXQtZm9yLWp3dC1zaWduaW5nLTMyLWJ5dGVz",
+        // the app also reads ../.env: keep tests independent of the developer's keys
+        "GEMINI_API_KEY=", "VAPID_PUBLIC_KEY=", "VAPID_PRIVATE_KEY=", "TELEGRAM_BOT_TOKEN=",
+        "TELEGRAM_BOT_USERNAME=", "SMTP_HOST=", "APIFY_TOKEN=",
+        "spring.ai.model.chat=none",       // the model is a fake (TestcontainersConfiguration)
+        "musicbox.search.ai-timeout=300ms"
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("api")

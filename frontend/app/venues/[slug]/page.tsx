@@ -7,7 +7,7 @@ import PriceTable from "@/components/venue/PriceTable";
 import VenueLocationMap from "@/components/venue/VenueLocationMap";
 import { getVenue } from "@/lib/api/server";
 import type { VenueDetail, VenueEvent } from "@/lib/types/venue";
-import { formatDate, hoursOfDay, weekdayLong } from "@/lib/venue/format";
+import { formatDate, fromFanpage, hoursOfDay, weekdayLong } from "@/lib/venue/format";
 
 const EVENT_LABEL: Record<VenueEvent["type"], string> = {
   PROMOTION: "Ưu đãi",
@@ -103,11 +103,12 @@ function VenueView({ venue }: { venue: VenueDetail }) {
                 <p className="mt-1 text-zinc-500">
                   {formatDate(e.startDate)} – {formatDate(e.endDate)}
                   {e.endGuessed && " (ngày kết thúc ước tính)"}
+                  {fromFanpage(e.sourceChannel) && " · Từ fanpage · chưa được quán xác nhận"}
                   {e.sourceUrl && (
                     <>
                       {" · "}
                       <a href={e.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline">
-                        nguồn
+                        {fromFanpage(e.sourceChannel) ? "xem bài gốc" : "nguồn"}
                       </a>
                     </>
                   )}

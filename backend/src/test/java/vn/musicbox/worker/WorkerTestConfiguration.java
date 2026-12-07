@@ -76,6 +76,12 @@ public class WorkerTestConfiguration {
     }
 
     @Bean
+    @Primary
+    FakeApifyClient fakeApifyClient() {
+        return new FakeApifyClient();
+    }
+
+    @Bean
     TestJobHandler testJobHandler() {
         return new TestJobHandler();
     }

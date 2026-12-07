@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth/AuthProvider";
 const LINKS = [
   { href: "/admin/venues", label: "Quán" },
   { href: "/admin/sources", label: "Nguồn" },
+  { href: "/admin/pages", label: "Fanpage" },
   { href: "/admin/proposals", label: "Đề xuất" },
   { href: "/admin/claims", label: "Nhận quán" },
   { href: "/admin/removals", label: "Yêu cầu gỡ" },

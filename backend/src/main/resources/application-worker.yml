@@ -46,3 +46,10 @@ musicbox:
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     api-url: https://api.telegram.org
     poll-timeout: 25s           # getUpdates long polling
+  apify:
+    # fanpage collection; empty token = scheduled crawls are not queued
+    token: ${APIFY_TOKEN:}
+    actor: ${APIFY_ACTOR:apify~facebook-posts-scraper}
+    posts-per-run: 10
+  crawl:
+    cron: "0 30 7,19 * * *"     # 07:30 and 19:30 Hanoi time

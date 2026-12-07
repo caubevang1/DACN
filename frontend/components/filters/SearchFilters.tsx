@@ -1,12 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import { apiRequest } from "@/lib/api/client";
+import type { ParseResult, SearchIntent } from "@/lib/types/search";
 import type { WardCount } from "@/lib/types/venue";
 
 type Props = {
   params: URLSearchParams;
   wards: WardCount[];
   onApply: (next: URLSearchParams) => void;
+  /** Last sentence search; kept by the parent because this form remounts on every URL change. */
+  intent: SearchIntent | null;
+  onIntent: (intent: SearchIntent | null) => void;
 };
 
 const inputClass =
@@ -15,21 +20,38 @@ const inputClass =
 /** Filter keys stored in the URL. Prices are entered in thousands, stored in VND. */
 const FILTER_KEYS = ["q", "ward", "people", "minPrice", "maxPrice", "date", "from", "to", "openNow", "sort"];
 
-export default function SearchFilters({ params, wards, onApply }: Props) {
+/** Location keys kept across searches. */
+const POINT_KEYS = ["lat", "lng", "radiusKm"];
+
+export default function SearchFilters({ params, wards, onApply, intent: lastIntent, onIntent }: Props) {
   const [locating, setLocating] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
   const hasPoint = params.has("lat") && params.has("lng");
+  // chips still in effect (the user may have changed a filter by hand since)
+  const chips = lastIntent ? lastIntent.result.understood.filter((c) => c.keys.some((k) => params.has(k))) : [];
+  const lastQ = lastIntent?.result.filters.q;
+  const keyword = lastQ && params.get("q") === lastQ ? lastQ : null;
+  const intent = chips.length > 0 || keyword ? lastIntent : null;
 
-  function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
+    const typed = String(form.get("q") ?? "").trim();
+    if (typed && typed !== (intent ? intent.text : (params.get("q") ?? ""))) {
+      await searchSentence(typed);
+      return;
+    }
+    if (!typed) onIntent(null);
     const next = new URLSearchParams();
-    for (const key of ["lat", "lng", "radiusKm"]) {
+    for (const key of POINT_KEYS) {
       const v = params.get(key);
       if (v) next.set(key, v);
     }
     for (const key of FILTER_KEYS) {
       let v = String(form.get(key) ?? "").trim();
+      // the box shows the sentence; the URL keeps what is left of it as keywords
+      if (key === "q" && intent && typed === intent.text) v = params.get("q") ?? "";
       if (!v) continue;
       if (key === "minPrice" || key === "maxPrice") v = String(Math.round(Number(v) * 1000));
       next.set(key, v);
@@ -44,9 +66,40 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
     onApply(next);
   }
 
-  function locate() {
+  /** Sentence or name: rules/AI on the server turn it into the usual filters, which replace the current ones. */
+  async function searchSentence(text: string) {
+    setParsing(true);
+    let result: ParseResult;
+    try {
+      result = await apiRequest<ParseResult>(`/search/parse?text=${encodeURIComponent(text.slice(0, 200))}`);
+    } catch {
+      result = { filters: { q: text } as ParseResult["filters"], understood: [], method: "KEYWORD" };
+    }
+    setParsing(false);
+    const f = result.filters;
+    const next = new URLSearchParams();
+    for (const key of POINT_KEYS) {
+      const v = params.get(key);
+      if (v) next.set(key, v);
+    }
+    const values: Record<string, unknown> = { ...f, nearMe: undefined };
+    for (const key of FILTER_KEYS) {
+      const v = values[key];
+      if (v !== null && v !== undefined && v !== false && v !== "") next.set(key, String(v));
+    }
+    const plainName = result.understood.length === 0 && result.method === "KEYWORD" && f.q === text;
+    onIntent(plainName ? null : { text, result });
+    if (f.nearMe && !next.has("lat")) {
+      locate(next);
+      return;
+    }
+    onApply(next);
+  }
+
+  function locate(base: URLSearchParams = params) {
     if (!navigator.geolocation) {
       setGeoError("Trình duyệt không hỗ trợ định vị");
+      if (base !== params) onApply(base);
       return;
     }
     setLocating(true);
@@ -54,7 +107,7 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLocating(false);
-        const next = new URLSearchParams(params);
+        const next = new URLSearchParams(base);
         next.set("lat", pos.coords.latitude.toFixed(5));
         next.set("lng", pos.coords.longitude.toFixed(5));
         if (!next.has("radiusKm")) next.set("radiusKm", "3");
@@ -64,9 +117,18 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
       () => {
         setLocating(false);
         setGeoError("Không lấy được vị trí. Hãy cho phép truy cập vị trí rồi thử lại.");
+        if (base !== params) onApply(base);
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
     );
+  }
+
+  function removeChip(keys: string[]) {
+    const next = new URLSearchParams(params);
+    keys.forEach((k) => next.delete(k));
+    next.delete("page");
+    if (keys.includes("lat") && next.get("sort") === "distance") next.delete("sort");
+    onApply(next);
   }
 
   function clearLocation() {
@@ -83,14 +145,59 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-3" aria-label="Bộ lọc tìm quán">
-      <input
-        name="q"
-        type="search"
-        defaultValue={params.get("q") ?? ""}
-        placeholder="Tên quán hoặc địa chỉ…"
-        aria-label="Tên quán hoặc địa chỉ"
-        className={inputClass}
-      />
+      <div className="flex gap-2">
+        <input
+          name="q"
+          type="search"
+          maxLength={200}
+          defaultValue={intent ? intent.text : (params.get("q") ?? "")}
+          placeholder="Tên quán hoặc câu như: 6 người dưới 200k ở Cầu Giấy tối nay"
+          aria-label="Tên quán hoặc câu tìm kiếm"
+          className={inputClass}
+        />
+        <button
+          type="submit"
+          disabled={parsing}
+          className="shrink-0 rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-700 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900"
+        >
+          {parsing ? "Đang hiểu…" : "Tìm"}
+        </button>
+      </div>
+
+      {intent && (
+        <div className="flex flex-wrap items-center gap-1.5 text-sm" aria-live="polite">
+          <span className="text-zinc-500">Đã hiểu:</span>
+          {chips.map((c) => (
+            <span key={c.label} className="inline-flex items-center gap-1 rounded-full bg-zinc-100 py-0.5 pl-2.5 pr-1 dark:bg-zinc-800">
+              {c.label}
+              <button
+                type="button"
+                onClick={() => removeChip(c.keys)}
+                aria-label={`Bỏ bộ lọc ${c.label}`}
+                className="rounded-full px-1.5 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+              >
+                ×
+              </button>
+            </span>
+          ))}
+          {keyword && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-zinc-300 py-0.5 pl-2.5 pr-1 dark:border-zinc-700">
+              từ khóa “{keyword}”
+              <button
+                type="button"
+                onClick={() => removeChip(["q"])}
+                aria-label="Bỏ từ khóa"
+                className="rounded-full px-1.5 text-zinc-500 hover:bg-zinc-200 hover:text-zinc-900 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+              >
+                ×
+              </button>
+            </span>
+          )}
+          <span className="text-xs text-zinc-500">
+            {intent.result.method === "AI" ? "(nhờ AI)" : intent.result.method === "KEYWORD" ? "(phần còn lại tìm theo từ khóa)" : ""}
+          </span>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {hasPoint ? (
@@ -110,7 +217,7 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
         ) : (
           <button
             type="button"
-            onClick={locate}
+            onClick={() => locate()}
             disabled={locating}
             className="rounded-lg border border-zinc-300 px-3 py-1.5 font-medium hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-900"
           >
@@ -175,9 +282,9 @@ export default function SearchFilters({ params, wards, onApply }: Props) {
           </select>
           <button
             type="submit"
-            className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900"
+            className="rounded-lg border border-zinc-300 px-4 py-2 text-sm font-semibold hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
           >
-            Tìm
+            Lọc
           </button>
         </div>
       </div>

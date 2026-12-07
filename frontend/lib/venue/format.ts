@@ -88,3 +88,8 @@ export function hoursOfDay(hours: OpeningHour[], weekday: number): string {
     .map((h) => (h.open.startsWith("00:00") && h.close.startsWith("00:00") ? "Mở 24 giờ" : formatTimeRange(h.open, h.close)))
     .join(", ");
 }
+
+/** Collected automatically from the venue's fanpage (not confirmed by the venue). */
+export function fromFanpage(channel: string | null | undefined): boolean {
+  return channel === "APIFY" || channel === "GRAPH_API";
+}

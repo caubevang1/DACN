@@ -19,6 +19,7 @@ public final class Prompts {
     public static final String READ_POST = "read-post-v1";
     public static final String JUDGE_DUPLICATE = "judge-duplicate-v1";
     public static final String NORMALIZE_ADDRESS = "normalize-address-v1";
+    public static final String PARSE_SEARCH = "parse-search-v1";
 
     private static final Map<String, String> CACHE = new ConcurrentHashMap<>();
 

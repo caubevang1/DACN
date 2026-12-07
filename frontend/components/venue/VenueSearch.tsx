@@ -6,6 +6,7 @@ import SearchFilters from "@/components/filters/SearchFilters";
 import LazyVenueMap, { type MapPoint } from "@/components/map/LazyVenueMap";
 import VenueCard from "@/components/venue/VenueCard";
 import { ApiError, apiRequest } from "@/lib/api/client";
+import type { SearchIntent } from "@/lib/types/search";
 import type { VenuePage, WardCount } from "@/lib/types/venue";
 import { formatPriceRange } from "@/lib/venue/format";
 
@@ -25,6 +26,7 @@ export default function VenueSearch() {
   const [wards, setWards] = useState<WardCount[]>([]);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [view, setView] = useState<"list" | "map">("list");
+  const [intent, setIntent] = useState<SearchIntent | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -87,7 +89,7 @@ export default function VenueSearch() {
   return (
     <div className="mx-auto grid w-full max-w-7xl flex-1 gap-6 px-4 py-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:px-6">
       <section className="flex min-w-0 flex-col gap-4">
-        <SearchFilters key={query} params={params} wards={wards} onApply={apply} />
+        <SearchFilters key={query} params={params} wards={wards} onApply={apply} intent={intent} onIntent={setIntent} />
 
         <div className="flex items-center justify-between text-sm">
           <p aria-live="polite" className="text-zinc-600 dark:text-zinc-400">

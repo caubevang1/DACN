@@ -4,8 +4,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+
+import vn.musicbox.worker.FakeLlmGateway;
 
 /** PostgreSQL + PostGIS like production; creates both roles before Flyway runs V1. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -37,5 +40,11 @@ public class TestcontainersConfiguration {
     @Primary
     InMemoryFileStorage inMemoryFileStorage() {
         return new InMemoryFileStorage();
+    }
+
+    @Bean
+    @Primary
+    FakeLlmGateway fakeLlmGateway() {
+        return new FakeLlmGateway();
     }
 }

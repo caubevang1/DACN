@@ -12,6 +12,11 @@ public final class OfficialPage {
     private OfficialPage() {
     }
 
+    /** Posts collected from venue_pages (Apify, Graph API) are official by origin; others are matched by URL. */
+    public static boolean isOfficial(String channel, String sourceUrl, String pageUrl) {
+        return "APIFY".equals(channel) || "GRAPH_API".equals(channel) || matches(sourceUrl, pageUrl);
+    }
+
     public static boolean matches(String sourceUrl, String pageUrl) {
         if (sourceUrl == null || pageUrl == null || sourceUrl.isBlank() || pageUrl.isBlank()) {
             return false;

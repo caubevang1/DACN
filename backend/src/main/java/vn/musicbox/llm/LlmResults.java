@@ -41,4 +41,12 @@ public final class LlmResults {
     /** Normalized address (hard cases: no house number, messy abbreviations). */
     public record AddressResult(String address, String ward, Double confidence) {
     }
+
+    /**
+     * Filters read from a search sentence; null = not mentioned. date yyyy-MM-dd, from/to HH:mm,
+     * keywords = words that look like a venue name or street.
+     */
+    public record SearchIntentResult(String ward, Integer people, Integer minPrice, Integer maxPrice, String date,
+            String from, String to, Boolean openNow, Boolean nearMe, String sort, String keywords) {
+    }
 }
