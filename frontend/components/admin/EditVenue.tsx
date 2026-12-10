@@ -1,10 +1,15 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
+import { AdminPage } from "@/components/admin/AdminPage";
 import VenueEditor from "@/components/admin/VenueEditor";
+import { Loading } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
+import { StatusBadge } from "@/components/common/StatusBadge";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { VenueEditView } from "@/lib/types/admin";
+import { venueRecordStatus } from "@/lib/ui/status";
 
 type Result = { id: string; venue?: VenueEditView; error?: string };
 
@@ -24,14 +29,35 @@ export default function EditVenue({ params }: { params: Promise<{ id: string }> 
     };
   }, [authRequest, id]);
 
-  if (result?.id !== id) return <p className="text-sm text-zinc-500">Đang tải…</p>;
-  if (result.error || !result.venue) return <p role="alert" className="text-sm text-red-600">{result.error}</p>;
+  const back = { href: "/admin/venues", label: "Quán" };
+  if (result?.id !== id) {
+    return (
+      <AdminPage title="Sửa quán" back={back}>
+        <Loading />
+      </AdminPage>
+    );
+  }
+  if (result.error || !result.venue) {
+    return (
+      <AdminPage title="Sửa quán" back={back}>
+        <Notice tone="danger">{result.error}</Notice>
+      </AdminPage>
+    );
+  }
+  const venue = result.venue;
   return (
-    <>
-      <h1 className="text-2xl font-bold tracking-tight">{result.venue.name}</h1>
-      {result.venue.ownerEmail && <p className="-mt-4 text-sm text-zinc-500">Chủ quán: {result.venue.ownerEmail}</p>}
+    <AdminPage
+      title={
+        <>
+          {venue.name}
+          <StatusBadge status={venueRecordStatus(venue.status)} />
+        </>
+      }
+      description={venue.ownerEmail ? `Chủ quán: ${venue.ownerEmail}` : "Chưa có chủ quán"}
+      back={back}
+    >
       {/* key: rebuild the form when newer data arrives (e.g. saved in another tab) */}
-      <VenueEditor key={`${result.venue.id}-${result.venue.dataVersion}`} venue={result.venue} />
-    </>
+      <VenueEditor key={`${venue.id}-${venue.dataVersion}`} venue={venue} />
+    </AdminPage>
   );
 }

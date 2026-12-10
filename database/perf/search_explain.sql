@@ -3,7 +3,6 @@
 -- Same SQL as the backend generates (VenueSearchRepository), with sample values.
 --
 -- Run:  docker compose exec -T db psql -U musicbox -d musicbox < database/perf/search_explain.sql
--- Results: database/README.md, "Hiệu năng tra cứu".
 -- =====================================================================
 \timing on
 ANALYZE venues; ANALYZE opening_hours; ANALYZE price_lists; ANALYZE price_rules; ANALYZE room_types; ANALYZE events;

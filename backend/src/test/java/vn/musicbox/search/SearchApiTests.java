@@ -56,6 +56,10 @@ class SearchApiTests {
         return mvc.perform(get("/api/search/parse").param("text", text));
     }
 
+    private ResultActions typing(String text) throws Exception {
+        return mvc.perform(get("/api/search/parse").param("text", text).param("ai", "false"));
+    }
+
     @Test
     void doneWhenSentenceFindsVenues() throws Exception {
         String body = parse("6 người dưới 200k ở Cầu Giấy")
@@ -136,6 +140,24 @@ class SearchApiTests {
         }
         assertThat(llm.calls).hasSize(20);          // 1 + 19 more, then keywords only
         parse("phòng có ban công đẹp").andExpect(jsonPath("$.method").value("KEYWORD"));
+    }
+
+    @Test
+    void rulesOnlyWhileTyping() throws Exception {
+        llm.search = s -> new SearchIntentResult(null, 3, null, null, null, null, null, null, null, null, null);
+        for (int i = 0; i < 25; i++) {
+            typing("phòng ấm cúng cho nhóm nhỏ " + i).andExpect(jsonPath("$.partial").value(true));
+        }
+        assertThat(llm.calls).isEmpty();
+        typing("6 người dưới 200k ở Cầu Giấy").andExpect(jsonPath("$.method").value("RULES"))
+                .andExpect(jsonPath("$.partial").value(false));
+        typing("Si Mê").andExpect(jsonPath("$.filters.q").value("Si Mê")).andExpect(jsonPath("$.partial").value(false));
+
+        // typing used none of the model's quota; once the model has answered, typing gets that answer
+        parse("phòng ấm cúng cho nhóm nhỏ").andExpect(jsonPath("$.method").value("AI"));
+        typing("phòng ấm cúng cho nhóm nhỏ").andExpect(jsonPath("$.method").value("AI"))
+                .andExpect(jsonPath("$.partial").value(false));
+        assertThat(llm.calls).hasSize(1);
     }
 
     @Test

@@ -14,7 +14,7 @@ public final class SourceDtos {
 
     /** Processing status: latest job of the source and the proposals it produced. */
     public record SourceRow(long id, Long venueId, String venueName, String venueSlug, String kind, String channel,
-            String url, boolean hasFile, String preview, OffsetDateTime postedAt, OffsetDateTime collectedAt,
+            String url, boolean hasFile, int fileCount, String preview, OffsetDateTime postedAt, OffsetDateTime collectedAt,
             String result, Long jobId, String jobStatus, Integer jobAttempts, String jobError, long proposals,
             long pendingProposals, Long firstPendingProposalId) {
     }

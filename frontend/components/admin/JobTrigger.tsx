@@ -1,49 +1,44 @@
 "use client";
 
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
+type Props = {
+  path: string;
+  label: string;
+  /** toast after the job is queued */
+  done: string;
+  icon?: React.ReactNode;
+  size?: "sm" | "default";
+  className?: string;
+};
+
 /** Button that enqueues a background job (geocoding, duplicate scan); results show up under Proposals. */
-export default function JobTrigger({ path, label, done, className }: { path: string; label: string; done: string; className?: string }) {
+export default function JobTrigger({ path, label, done, icon, size = "sm", className }: Props) {
   const { authRequest } = useAuth();
-  const [state, setState] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const router = useRouter();
   const [pending, setPending] = useState(false);
 
   async function run() {
     setPending(true);
-    setState(null);
     try {
       await authRequest(path, { method: "POST" });
-      setState({ tone: "ok", text: done });
+      toast.success(done, { action: { label: "Xem đề xuất", onClick: () => router.push("/admin/proposals") } });
     } catch (e) {
-      setState({ tone: "error", text: e instanceof ApiError ? e.message : "Không tạo được tác vụ" });
+      toast.error(e instanceof ApiError ? e.message : "Không tạo được tác vụ");
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <span className={`inline-flex flex-wrap items-center gap-2 text-sm ${className ?? ""}`}>
-      <button
-        type="button"
-        onClick={run}
-        disabled={pending}
-        className="rounded-lg border border-zinc-300 px-4 py-2 font-medium hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-700 dark:hover:bg-zinc-800"
-      >
-        {pending ? "Đang gửi…" : label}
-      </button>
-      {state && (
-        <span role="status" className={state.tone === "error" ? "text-red-600" : "text-emerald-700 dark:text-emerald-400"}>
-          {state.text}
-          {state.tone === "ok" && (
-            <Link href="/admin/proposals" className="ml-1 underline">
-              Xem đề xuất
-            </Link>
-          )}
-        </span>
-      )}
-    </span>
+    <Button type="button" variant="outline" size={size} onClick={() => void run()} loading={pending} className={className}>
+      {icon}
+      {label}
+    </Button>
   );
 }

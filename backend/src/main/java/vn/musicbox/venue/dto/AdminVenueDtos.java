@@ -8,6 +8,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import vn.musicbox.venue.dto.VenueDtos.AvatarView;
 
 /** Venue admin page types. */
 public final class AdminVenueDtos {
@@ -21,11 +22,22 @@ public final class AdminVenueDtos {
     public static final double LNG_MIN = 105.2;
     public static final double LNG_MAX = 106.1;
 
-    public record AdminVenueRow(long id, String slug, String name, String ward, String status, String chain,
-            boolean hasLocation, String ownerEmail, int dataVersion) {
+    public record AdminVenueRow(long id, String slug, String name, String address, String ward, String status,
+            String chain, boolean hasLocation, String ownerEmail, String ownerName, int dataVersion,
+            String avatarUrl) {
     }
 
-    public record AdminVenuePage(List<AdminVenueRow> items, long total, int page, int size) {
+    /** List filters; {@code q} matches the name, slug, address or chain. */
+    public record AdminVenueFilter(String q, String status, String ward, boolean missingLocation, boolean hasOwner) {
+    }
+
+    /** Counts over every venue that is not merged, regardless of the filters. */
+    public record VenueStats(long all, long active, long missingLocation, long withOwner) {
+    }
+
+    /** {@code missingLocation}: venues (not merged) still without coordinates, regardless of the filters. */
+    public record AdminVenuePage(List<AdminVenueRow> items, long total, int page, int size, long missingLocation,
+            VenueStats stats) {
     }
 
     public record ChainOption(String slug, String name) {
@@ -91,19 +103,21 @@ public final class AdminVenueDtos {
 
     public record VenueEditView(long id, String slug, String name, String address, String ward, Double lat,
             Double lng, String phone, String status, String chainSlug, String fanpageUrl, int minBookingMinutes,
-            int dataVersion, String ownerEmail) {
+            int dataVersion, String ownerEmail, AvatarView avatar) {
     }
 
     public record ImportReport(boolean dryRun, int total, List<CreatedRow> created, List<SkippedRow> skipped,
             List<RowError> errors) {
     }
 
-    public record CreatedRow(long line, String name, String slug, String chain, boolean newChain) {
+    public record CreatedRow(long line, String name, String slug, String address, String ward, String chain,
+            boolean newChain, boolean hasLocation) {
     }
 
     public record SkippedRow(long line, String name, String reason) {
     }
 
-    public record RowError(long line, String message) {
+    /** A row left out of the import; name, address and ward as written in the file, to find it again. */
+    public record RowError(long line, String name, String address, String ward, String message) {
     }
 }

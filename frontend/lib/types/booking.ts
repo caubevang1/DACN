@@ -3,8 +3,8 @@
 export type HalfStatus = "FREE" | "BUSY" | "CLOSED" | "PAST";
 export type CellStatus = HalfStatus | "PARTIAL";
 
-/** One hour of one room; halves = :00–:30 and :30–:00. */
-export type GridCell = { status: CellStatus; halves: [HalfStatus, HalfStatus]; pricePerHour: number | null };
+/** One hour of one room; halves = :00–:30 and :30–:00, prices = the hourly price of each half. */
+export type GridCell = { status: CellStatus; halves: [HalfStatus, HalfStatus]; prices: [number | null, number | null] };
 
 export type GridRoom = {
   id: number;
@@ -31,7 +31,6 @@ export type Availability = {
 };
 
 export type PriceLine = { from: string; to: string; pricePerHour: number; amount: number };
-export type Quote = { total: number; lines: PriceLine[] };
 
 export type BookingStatus = "PENDING" | "CONFIRMED" | "CANCELLED" | "COMPLETED";
 export type BookingKind = "ONLINE" | "WALK_IN" | "BLOCK";
@@ -42,6 +41,8 @@ export type Booking = {
   venueId: number;
   venueSlug: string;
   venueName: string;
+  venuePhone: string | null;
+  venueAddress: string | null;
   roomId: number;
   roomName: string;
   roomType: string;
@@ -56,6 +57,15 @@ export type Booking = {
   customerName: string | null;
   contactPhone: string | null;
   createdAt: string;
+  /** shared by the rooms booked together; null for a booking of its own */
+  requestId: string | null;
+  /** group size the customer gave; null for walk-ins and older bookings */
+  partySize: number | null;
+  /** the customer's reason when they cancelled */
+  cancelNote: string | null;
+  venueAvatarUrl: string | null;
+  /** when the owner marked the customer as arrived */
+  checkedInAt: string | null;
 };
 
 export type Schedule = { grid: Availability; bookings: Booking[] };
@@ -86,14 +96,6 @@ export type TelegramStatus = { configured: boolean; linked: boolean; botUsername
 export function formatMoney(vnd: number | null): string {
   if (vnd == null) return "—";
   return `${new Intl.NumberFormat("vi-VN").format(vnd)}đ`;
-}
-
-/** "19h" from a column ISO time, in Hanoi time. */
-export function hourLabel(iso: string): string {
-  const h = new Intl.DateTimeFormat("vi-VN", { hour: "numeric", hourCycle: "h23", timeZone: "Asia/Ho_Chi_Minh" })
-    .format(new Date(iso))
-    .replace(/\D/g, "");
-  return `${Number(h)}h`;
 }
 
 /** Today in Hanoi as YYYY-MM-DD. */

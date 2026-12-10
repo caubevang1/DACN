@@ -2,7 +2,6 @@ package vn.musicbox.notification.worker;
 
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,11 +48,11 @@ public class SendNotificationHandler implements JobHandler {
 
     @Override
     public void handle(Job job) {
-        deliver(job.longParam("notificationId"), c -> true);
+        deliver(job.longParam("notificationId"));
     }
 
-    /** Runs the selected channels; throws a retryable failure if any of them failed. */
-    public void deliver(long notificationId, Predicate<NotificationChannel> which) {
+    /** Runs every channel not done yet; throws a retryable failure if any of them failed. */
+    public void deliver(long notificationId) {
         record Row(Delivery delivery, String status) {
         }
         Row row = jdbc.sql("""
@@ -74,8 +73,7 @@ public class SendNotificationHandler implements JobHandler {
         ChannelFailure failure = null;
         for (NotificationChannel channel : channels) {
             String previous = done.path(channel.name()).asString("");
-            if (!which.test(channel) || NotificationChannel.SENT.equals(previous)
-                    || NotificationChannel.SKIPPED.equals(previous)) {
+            if (NotificationChannel.SENT.equals(previous) || NotificationChannel.SKIPPED.equals(previous)) {
                 continue;
             }
             String result;

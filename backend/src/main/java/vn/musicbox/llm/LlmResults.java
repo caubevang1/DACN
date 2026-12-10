@@ -25,9 +25,17 @@ public final class LlmResults {
             Boolean unitGuessed) {
     }
 
-    /** Post: classification and extraction in one call. */
+    /** Post: classification and extraction in one call. {@code openingHours}: a new regular weekly schedule. */
     public record PostResult(String category, Double confidence, PriceListResult priceList, List<EventItem> events,
-            String reason) {
+            OpeningHoursResult openingHours, String reason) {
+    }
+
+    /** The whole new week; a weekday without a range is closed. effectiveFrom yyyy-MM-dd or null. */
+    public record OpeningHoursResult(List<HoursItem> ranges, String effectiveFrom) {
+    }
+
+    /** days: 1 = Monday ... 7 = Sunday; open/close HH:mm, close <= open runs past midnight. */
+    public record HoursItem(List<Integer> days, String open, String close) {
     }
 
     /** type: PROMOTION, TEMP_CLOSED, HOURS_CHANGE, OPENING, OTHER. */

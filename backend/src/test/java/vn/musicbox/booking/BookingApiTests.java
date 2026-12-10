@@ -103,16 +103,10 @@ class BookingApiTests {
                 .andExpect(jsonPath("$.rooms[0].cells[0].status").value("PAST"))
                 .andExpect(jsonPath("$.rooms[0].cells[1].status").value("FREE"))        // 10:00 = now, still bookable
                 .andExpect(jsonPath("$.rooms[0].cells[10].status").value("BUSY"))      // 19:00
-                .andExpect(jsonPath("$.rooms[0].cells[10].pricePerHour").value(50000))
+                .andExpect(jsonPath("$.rooms[0].cells[10].prices[1]").value(50000))
                 .andExpect(jsonPath("$.rooms[1].cells[10].status").value("FREE"))
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("0912345678").doesNotContain(customer.email);
-
-        mvc.perform(get("/api/venues/" + venue.slug + "/quote").param("roomId", String.valueOf(venue.room1))
-                .param("start", "2026-12-11T17:00:00+07:00").param("minutes", "120"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(90000))
-                .andExpect(jsonPath("$.lines", hasSize(2)));
 
         // a venue without an owner shows its grid but takes no bookings
         TestVenue orphan = venue(null);
@@ -128,18 +122,18 @@ class BookingApiTests {
     @Test
     void bookingIsPricedHeldForFifteenMinutesAndTheOwnerIsNotified() throws Exception {
         User customer = user("0912345678");
-        String body = book(customer, venue.room1, DAY + "T17:00:00+07:00", 120)
+        long id = bookedId(book(customer, venue.room1, DAY + "T17:00:00+07:00", 120)
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.priceTotal").value(90000))
-                .andExpect(jsonPath("$.priceDetail", hasSize(2)))
-                .andExpect(jsonPath("$.priceDetail[0].from").value("17:00"))
-                .andExpect(jsonPath("$.priceDetail[0].pricePerHour").value(40000))
-                .andExpect(jsonPath("$.priceDetail[1].amount").value(50000))
-                .andExpect(jsonPath("$.expiresAt").value("2026-12-10T10:15:00+07:00"))
-                .andExpect(jsonPath("$.contactPhone").value("0912345678"))
-                .andReturn().getResponse().getContentAsString();
-        long id = id(body);
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].status").value("PENDING"))
+                .andExpect(jsonPath("$[0].priceTotal").value(90000))
+                .andExpect(jsonPath("$[0].priceDetail", hasSize(2)))
+                .andExpect(jsonPath("$[0].priceDetail[0].from").value("17:00"))
+                .andExpect(jsonPath("$[0].priceDetail[0].pricePerHour").value(40000))
+                .andExpect(jsonPath("$[0].priceDetail[1].amount").value(50000))
+                .andExpect(jsonPath("$[0].expiresAt").value("2026-12-10T10:15:00+07:00"))
+                .andExpect(jsonPath("$[0].contactPhone").value("0912345678"))
+                .andExpect(jsonPath("$[0].requestId").isNotEmpty()));
         assertThat(jdbc.sql("SELECT price_detail ->> 0 FROM bookings WHERE id = ?").param(id).query(String.class)
                 .single()).contains("\"price_per_hour\": 40000");
 
@@ -153,7 +147,25 @@ class BookingApiTests {
 
         mvc.perform(as(customer, get("/api/me/bookings")))
                 .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].venueName").value("Quán " + venue.slug));
+                .andExpect(jsonPath("$[0].venueName").value("Quán " + venue.slug))
+                .andExpect(jsonPath("$[0].venueAddress").value("1 Phố Thử, Hà Nội"));
+
+        // owner home: today's and pending bookings, rooms taking guests
+        mvc.perform(as(owner, get("/api/owner/venues")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].id").value(venue.id))
+                .andExpect(jsonPath("$[0].address").value("1 Phố Thử, Hà Nội"))
+                .andExpect(jsonPath("$[0].todayBookings").value(1))
+                .andExpect(jsonPath("$[0].pendingBookings").value(1))
+                .andExpect(jsonPath("$[0].activeRooms").value(2))
+                .andExpect(jsonPath("$[0].totalRooms").value(2));
+        mvc.perform(get("/api/venues/" + venue.slug))
+                .andExpect(jsonPath("$.roomTypes[0].rooms").value(2));
+
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 20));      // hold expired: neither today's nor pending
+        mvc.perform(as(owner, get("/api/owner/venues")))
+                .andExpect(jsonPath("$[0].todayBookings").value(0))
+                .andExpect(jsonPath("$[0].pendingBookings").value(0));
     }
 
     @Test
@@ -204,10 +216,84 @@ class BookingApiTests {
     }
 
     @Test
+    void severalRoomsAreOneRequestNotifiedOnceAndCountedOnce() throws Exception {
+        User customer = user("0912345678");
+        String body = bookRooms(customer, item(venue.room2, DAY + "T20:00:00+07:00", 120),
+                item(venue.room1, DAY + "T19:00:00+07:00", 60))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].roomName").value("Phòng 1"))      // grid order
+                .andExpect(jsonPath("$[1].roomName").value("Phòng 2"))
+                .andExpect(jsonPath("$[1].priceTotal").value(100000))
+                .andReturn().getResponse().getContentAsString();
+        String request = JsonPath.read(body, "$[0].requestId");
+        assertThat((String) JsonPath.read(body, "$[1].requestId")).isEqualTo(request);
+
+        assertThat(count(owner.id, "NEW_BOOKING")).isEqualTo(1);
+        assertThat((String) lastNotification(owner.id).get("content"))
+                .contains("Phòng 1 (Couple box) 19:00–20:00, Phòng 2 (Couple box) 20:00–22:00 ngày 10/12")
+                .contains("150.000đ");
+
+        // two rooms are one pending request: one more is allowed, a third is not
+        book(customer, venue.room1, DAY + "T12:00:00+07:00", 60).andExpect(status().isCreated());
+        expectCode(book(customer, venue.room1, DAY + "T14:00:00+07:00", 60), 409, "TOO_MANY_PENDING");
+
+        long first = ((Number) JsonPath.read(body, "$[0].id")).longValue();
+        mvc.perform(as(customer, post(ownerPath("bookings/" + first + "/confirm-request"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(as(owner, post(ownerPath("bookings/" + first + "/confirm-request"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].status").value("CONFIRMED"))
+                .andExpect(jsonPath("$[1].status").value("CONFIRMED"));
+        assertThat(count(customer.id, "BOOKING_CONFIRMED")).isEqualTo(1);
+        assertThat((String) lastNotification(customer.id).get("content")).contains("Phòng 1").contains("Phòng 2")
+                .contains("150.000đ");
+        assertThat(jdbc.sql("SELECT count(*) FROM audit_log WHERE entity_type = 'booking' AND action = 'BOOKING_CONFIRMED' AND entity_id IN (SELECT id FROM bookings WHERE request_id = CAST(? AS uuid))")
+                .param(request).query(Long.class).single()).isEqualTo(2);
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + first + "/confirm-request")))), 409, "NOT_PENDING");
+    }
+
+    @Test
+    void ownerRejectsAWholeRequest() throws Exception {
+        User customer = user("0912345678");
+        long first = bookedId(bookRooms(customer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room2, DAY + "T19:00:00+07:00", 60)));
+        mvc.perform(as(owner, post(ownerPath("bookings/" + first + "/reject-request"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[*].cancelReason", org.hamcrest.Matchers.everyItem(
+                        org.hamcrest.Matchers.is("OWNER_REJECTED"))));
+        assertThat(count(customer.id, "BOOKING_CANCELLED")).isEqualTo(1);
+    }
+
+    @Test
+    void aRequestIsAllOrNothingAndHoldsOneVenueOneDayDistinctRooms() throws Exception {
+        User customer = user("0912345678");
+        book(user("0922222222"), venue.room2, DAY + "T20:00:00+07:00", 60).andExpect(status().isCreated());
+
+        MvcResult taken = bookRooms(customer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room2, DAY + "T20:00:00+07:00", 60)).andReturn();
+        assertThat(taken.getResponse().getStatus()).isEqualTo(409);
+        assertThat(taken.getResponse().getContentAsString()).contains("SLOT_TAKEN").contains("Phòng 2 vừa có người đặt");
+        assertThat(jdbc.sql("SELECT count(*) FROM bookings WHERE user_id = ?").param(customer.id).query(Long.class)
+                .single()).isZero();
+
+        expectCode(bookRooms(customer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room1, DAY + "T21:00:00+07:00", 60)), 400, "DUPLICATE_ROOM");
+        expectCode(bookRooms(customer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue(owner.id).room1, DAY + "T19:00:00+07:00", 60)), 400, "ROOMS_DIFFERENT_VENUE");
+        expectCode(bookRooms(customer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room2, "2026-12-11T19:00:00+07:00", 60)), 400, "ROOMS_DIFFERENT_DAY");
+        // past midnight still belongs to the business day
+        bookRooms(customer, item(venue.room1, DAY + "T23:00:00+07:00", 60),
+                item(venue.room2, "2026-12-11T00:30:00+07:00", 60)).andExpect(status().isCreated());
+        bookRooms(customer).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void customerCancelsAndTheOwnerIsTold() throws Exception {
         User customer = user("0912345678");
-        long id = id(book(customer, venue.room1, DAY + "T19:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
+        long id = bookedId(book(customer, venue.room1, DAY + "T19:00:00+07:00", 60));
         mvc.perform(as(user("0933333333"), post("/api/me/bookings/" + id + "/cancel")))
                 .andExpect(status().isNotFound());
         mvc.perform(as(customer, post("/api/me/bookings/" + id + "/cancel")))
@@ -221,10 +307,34 @@ class BookingApiTests {
     }
 
     @Test
+    void groupSizeAndCancelReasonReachTheOwnerAndPendingIsShownInTheAppOnly() throws Exception {
+        User customer = user("0912345678");
+        String body = mvc.perform(as(customer, json(post("/api/bookings"), "{\"items\": [" + item(venue.room1,
+                DAY + "T19:00:00+07:00", 60) + "], \"partySize\": 3}")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$[0].partySize").value(3))
+                .andReturn().getResponse().getContentAsString();
+        long id = ((Number) JsonPath.read(body, "$[0].id")).longValue();
+
+        Map<String, Object> pending = lastNotification(customer.id);
+        assertThat(pending.get("type")).isEqualTo("BOOKING_PENDING");
+        assertThat((String) pending.get("content")).contains("giữ chỗ cho bạn đến 10:15");
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_notification' AND payload ->> 'notificationId' = ?")
+                .param(String.valueOf(pending.get("id"))).query(Long.class).single()).isZero();
+
+        mvc.perform(as(owner, get(ownerPath("schedule?date=" + DAY))))
+                .andExpect(jsonPath("$.bookings[0].partySize").value(3));
+        mvc.perform(as(customer, json(post("/api/me/bookings/" + id + "/cancel"), "{\"reason\": \"Đổi kế hoạch\"}")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cancelNote").value("Đổi kế hoạch"));
+        mvc.perform(as(customer, json(post("/api/me/bookings/" + id + "/cancel"), "{\"reason\": \"%s\"}"
+                .formatted("x".repeat(201))))).andExpect(status().isBadRequest());
+    }
+
+    @Test
     void anExpiredHoldNoLongerBlocksTheSlot() throws Exception {
         User first = user("0911111111");
-        long id = id(book(first, venue.room1, DAY + "T19:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
+        long id = bookedId(book(first, venue.room1, DAY + "T19:00:00+07:00", 60));
         clock.set(LocalDateTime.of(2026, 12, 10, 10, 16));
         book(user("0922222222"), venue.room1, DAY + "T19:00:00+07:00", 60).andExpect(status().isCreated());
         assertThat(jdbc.sql("SELECT status || ':' || cancel_reason FROM bookings WHERE id = ?").param(id)
@@ -237,10 +347,8 @@ class BookingApiTests {
     @Test
     void ownerConfirmsRejectsAndCancelsWithAuditAndNotices() throws Exception {
         User customer = user("0912345678");
-        long a = id(book(customer, venue.room1, DAY + "T19:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
-        long b = id(book(customer, venue.room2, DAY + "T19:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
+        long a = bookedId(book(customer, venue.room1, DAY + "T19:00:00+07:00", 60));
+        long b = bookedId(book(customer, venue.room2, DAY + "T19:00:00+07:00", 60));
 
         mvc.perform(as(customer, get("/api/owner/venues/" + venue.id + "/schedule").param("date", DAY)))
                 .andExpect(status().isForbidden());
@@ -251,13 +359,13 @@ class BookingApiTests {
                 .andExpect(jsonPath("$.bookings[0].customerName").value("Người Thử"))
                 .andExpect(jsonPath("$.grid.rooms[0].cells[10].status").value("BUSY"));
 
-        mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/confirm"))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
+        mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/confirm-request"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CONFIRMED"));
         assertThat(lastNotification(customer.id).get("type")).isEqualTo("BOOKING_CONFIRMED");
-        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/confirm")))), 409, "NOT_PENDING");
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/confirm-request")))), 409, "NOT_PENDING");
 
-        mvc.perform(as(owner, post(ownerPath("bookings/" + b + "/reject"))))
-                .andExpect(jsonPath("$.cancelReason").value("OWNER_REJECTED"));
+        mvc.perform(as(owner, post(ownerPath("bookings/" + b + "/reject-request"))))
+                .andExpect(jsonPath("$[0].cancelReason").value("OWNER_REJECTED"));
         assertThat((String) lastNotification(customer.id).get("content")).contains("đã từ chối");
 
         mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/cancel"))))
@@ -266,15 +374,75 @@ class BookingApiTests {
                 .params(a, b).query(Long.class).single()).isEqualTo(3);
 
         // confirming after the hold ran out
-        long c = id(book(customer, venue.room1, DAY + "T21:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
+        long c = bookedId(book(customer, venue.room1, DAY + "T21:00:00+07:00", 60));
         clock.set(LocalDateTime.of(2026, 12, 10, 10, 15));
-        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + c + "/confirm")))), 409, "BOOKING_EXPIRED");
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + c + "/confirm-request")))), 409, "BOOKING_EXPIRED");
 
         // another venue's booking id is not found through this venue
         TestVenue other = venue(owner.id);
-        mvc.perform(as(owner, post("/api/owner/venues/" + other.id + "/bookings/" + c + "/confirm")))
+        mvc.perform(as(owner, post("/api/owner/venues/" + other.id + "/bookings/" + c + "/confirm-request")))
                 .andExpect(status().isNotFound());
+    }
+
+    /** The status change and the customer's notice are one transaction: without the notice nothing changes. */
+    @Test
+    void aRequestStaysPendingWhenTheCustomerCannotBeNotified() throws Exception {
+        long id = bookedId(book(user("0912345678"), venue.room1, DAY + "T19:00:00+07:00", 60));
+        jdbc.sql("ALTER TABLE notifications ADD CONSTRAINT test_no_notice CHECK (type <> 'BOOKING_CONFIRMED') NOT VALID")
+                .update();
+        try {
+            mvc.perform(as(owner, post(ownerPath("bookings/" + id + "/confirm-request"))))
+                    .andExpect(status().isInternalServerError());
+        } finally {
+            jdbc.sql("ALTER TABLE notifications DROP CONSTRAINT test_no_notice").update();
+        }
+        assertThat(jdbc.sql("SELECT status FROM bookings WHERE id = ?").param(id).query(String.class).single())
+                .isEqualTo("PENDING");
+        mvc.perform(as(owner, post(ownerPath("bookings/" + id + "/confirm-request")))).andExpect(status().isOk());
+    }
+
+    @Test
+    void aSlotWithoutAPriceIsClosedToCustomersButNotToTheOwner() throws Exception {
+        jdbc.sql("""
+                UPDATE price_rules SET end_time = '16:30' WHERE end_time = '18:00'
+                AND price_list_id IN (SELECT id FROM price_lists WHERE venue_id = ?)""").param(venue.id).update();
+        mvc.perform(get("/api/venues/" + venue.slug + "/availability").param("date", DAY))
+                .andExpect(jsonPath("$.rooms[0].cells[7].halves[0]").value("FREE"))         // 16:00
+                .andExpect(jsonPath("$.rooms[0].cells[7].halves[1]").value("CLOSED"))
+                .andExpect(jsonPath("$.rooms[0].cells[7].prices[0]").value(40000))
+                .andExpect(jsonPath("$.rooms[0].cells[7].prices[1]").value(nullValue()));
+        mvc.perform(as(owner, get(ownerPath("schedule?date=" + DAY))))
+                .andExpect(jsonPath("$.grid.rooms[0].cells[7].halves[1]").value("FREE"));
+    }
+
+    @Test
+    void ownerSeesTheDayAcrossVenuesAndChecksCustomersIn() throws Exception {
+        User customer = user("0912345678");
+        TestVenue second = venue(owner.id);
+        long a = bookedId(book(customer, venue.room1, DAY + "T19:00:00+07:00", 60));
+        long b = bookedId(book(customer, second.room1, DAY + "T20:00:00+07:00", 60));
+        mvc.perform(as(owner, json(post(ownerPath("bookings")), """
+                {"roomId": %d, "kind": "BLOCK", "start": "%sT12:00:00+07:00", "minutes": 60}"""
+                .formatted(venue.room2, DAY)))).andExpect(status().isCreated());
+
+        mvc.perform(as(owner, get("/api/owner/bookings").param("date", DAY)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)))
+                .andExpect(jsonPath("$[0].id").value(a))
+                .andExpect(jsonPath("$[1].venueId").value(second.id))
+                .andExpect(jsonPath("$[0].contactPhone").value("0912345678"));
+        mvc.perform(as(customer, get("/api/owner/bookings").param("date", DAY))).andExpect(jsonPath("$", hasSize(0)));
+
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/check-in")))), 409, "CANNOT_CHECK_IN");
+        mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/confirm-request")))).andExpect(status().isOk());
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/check-in")))), 409,
+                "CHECK_IN_OUT_OF_TIME");
+        clock.set(LocalDateTime.of(2026, 12, 10, 18, 35));
+        mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/check-in"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.checkedInAt").value("2026-12-10T18:35:00+07:00"));
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + a + "/check-in")))), 409, "ALREADY_CHECKED_IN");
+        mvc.perform(as(owner, post(ownerPath("bookings/" + b + "/check-in")))).andExpect(status().isNotFound());
     }
 
     @Test
@@ -294,8 +462,7 @@ class BookingApiTests {
         User customer = user("0912345678");
         expectCode(book(customer, venue.room1, DAY + "T20:00:00+07:00", 60), 409, "SLOT_TAKEN");
         expectCode(book(customer, venue.room1, DAY + "T12:00:00+07:00", 60), 409, "SLOT_TAKEN");
-        long online = id(book(customer, venue.room1, DAY + "T21:00:00+07:00", 60).andReturn().getResponse()
-                .getContentAsString());
+        long online = bookedId(book(customer, venue.room1, DAY + "T21:00:00+07:00", 60));
 
         expectCode(mvc.perform(as(owner, json(post(ownerPath("bookings/" + id(walkIn) + "/extend")),
                 "{\"minutes\": 30}"))), 409, "SLOT_TAKEN");
@@ -387,8 +554,22 @@ class BookingApiTests {
     }
 
     private ResultActions book(User user, long roomId, String start, int minutes) throws Exception {
-        return mvc.perform(as(user, json(post("/api/bookings"), """
-                {"roomId": %d, "start": "%s", "minutes": %d}""".formatted(roomId, start, minutes))));
+        return bookRooms(user, item(roomId, start, minutes));
+    }
+
+    /** One request for several rooms, items from {@link #item}. */
+    private ResultActions bookRooms(User user, String... items) throws Exception {
+        return mvc.perform(as(user, json(post("/api/bookings"), "{\"items\": [" + String.join(", ", items) + "]}")));
+    }
+
+    private static String item(long roomId, String start, int minutes) {
+        return """
+                {"roomId": %d, "start": "%s", "minutes": %d}""".formatted(roomId, start, minutes);
+    }
+
+    /** Id of the first booking of a request. */
+    private static long bookedId(ResultActions result) throws Exception {
+        return ((Number) JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$[0].id")).longValue();
     }
 
     private String ownerPath(String rest) {
@@ -414,6 +595,11 @@ class BookingApiTests {
             }
             return out;
         }
+    }
+
+    private long count(long userId, String type) {
+        return jdbc.sql("SELECT count(*) FROM notifications WHERE user_id = ? AND type = ?").params(userId, type)
+                .query(Long.class).single();
     }
 
     private Map<String, Object> lastNotification(long userId) {

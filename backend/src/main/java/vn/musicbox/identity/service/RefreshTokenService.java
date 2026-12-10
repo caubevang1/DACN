@@ -1,13 +1,7 @@
 package vn.musicbox.identity.service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.OffsetDateTime;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.Optional;
 
 import org.slf4j.Logger;
@@ -33,7 +27,6 @@ public class RefreshTokenService {
     static final Duration ROTATION_GRACE = Duration.ofSeconds(60);
 
     private static final Logger log = LoggerFactory.getLogger(RefreshTokenService.class);
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final RefreshTokenRepository tokens;
     private final AuthProperties props;
@@ -45,9 +38,7 @@ public class RefreshTokenService {
 
     @Transactional
     public IssuedRefreshToken issue(long userId, String device) {
-        byte[] bytes = new byte[32];
-        RANDOM.nextBytes(bytes);
-        String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        String raw = SecretTokens.generate();
         RefreshToken saved = tokens.save(new RefreshToken(userId, hash(raw), truncate(device),
                 OffsetDateTime.now().plus(props.refreshTokenTtl())));
         return new IssuedRefreshToken(saved.getId(), raw);
@@ -85,6 +76,12 @@ public class RefreshTokenService {
         find(raw).ifPresent(t -> t.revoke(OffsetDateTime.now()));
     }
 
+    /** Revokes every session of the user, this one included. */
+    @Transactional
+    public int revokeAll(long userId) {
+        return tokens.revokeAllForUser(userId, null, OffsetDateTime.now());
+    }
+
     /** Revokes all sessions of the user except the current one (if any). */
     @Transactional
     public int revokeAllExcept(long userId, String keepRaw) {
@@ -99,13 +96,8 @@ public class RefreshTokenService {
         return tokens.findByTokenHash(hash(raw));
     }
 
-    static String hash(String raw) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+    private static String hash(String raw) {
+        return SecretTokens.hash(raw);
     }
 
     private static String truncate(String device) {

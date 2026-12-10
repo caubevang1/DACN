@@ -14,6 +14,8 @@ public class FakeApifyClient implements ApifyClient {
     public boolean configured = true;
     public List<Post> posts = List.of();
     public RuntimeException error;
+    /** Avatar URL per page URL (absent = the page has none). */
+    public final Map<String, String> avatars = new HashMap<>();
     public final Map<String, byte[]> images = new HashMap<>();
     public final List<String> calls = new ArrayList<>();
 
@@ -22,6 +24,7 @@ public class FakeApifyClient implements ApifyClient {
         posts = List.of();
         error = null;
         images.clear();
+        avatars.clear();
         calls.clear();
     }
 
@@ -37,6 +40,15 @@ public class FakeApifyClient implements ApifyClient {
             throw error;
         }
         return posts;
+    }
+
+    @Override
+    public String pageAvatarUrl(String pageUrl) {
+        calls.add("avatar|" + pageUrl);
+        if (error != null) {
+            throw error;
+        }
+        return avatars.get(pageUrl);
     }
 
     @Override

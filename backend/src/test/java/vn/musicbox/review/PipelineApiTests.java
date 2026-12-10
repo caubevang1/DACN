@@ -340,6 +340,34 @@ class PipelineApiTests {
         List<Integer> ids = JsonPath.read(body, "$.items[*].id");
         assertThat(ids.indexOf((int) high)).isLessThan(ids.indexOf((int) low));
         mvc.perform(auth(get("/api/admin/proposals?status=BOGUS"))).andExpect(status().isBadRequest());
+
+        long newest = proposal(v.id, null, "EVENT", event("Mới nhất"), 1, 0.5);
+        mvc.perform(auth(get("/api/admin/proposals?type=EVENT&sort=newest")))
+                .andExpect(jsonPath("$.items[0].id").value(newest));
+        mvc.perform(auth(get("/api/admin/proposals?sort=random"))).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void detailNamesTheJobThatMadeTheProposal() throws Exception {
+        TestVenue v = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        long job = jdbc.sql("INSERT INTO jobs (type, status) VALUES ('read_post', 'DONE') RETURNING id")
+                .query(Long.class).single();
+        long p = proposal(v.id, null, "EVENT", event("Có tác vụ"), 1, 0.8);
+        jdbc.sql("UPDATE proposals SET job_id = ? WHERE id = ?").params(job, p).update();
+        mvc.perform(auth(get("/api/admin/proposals/" + p))).andExpect(jsonPath("$.jobId").value(job));
+    }
+
+    @Test
+    void summaryCountsWhatWaitsForAnAdmin() throws Exception {
+        long proposals = jdbc.sql("SELECT count(*) FROM proposals WHERE status = 'PENDING'").query(Long.class).single();
+        long failed = jdbc.sql("SELECT count(*) FROM jobs WHERE status = 'FAILED'").query(Long.class).single();
+        mvc.perform(auth(get("/api/admin/summary")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.proposals").value(proposals))
+                .andExpect(jsonPath("$.failedJobs").value(failed))
+                .andExpect(jsonPath("$.claims").isNumber())
+                .andExpect(jsonPath("$.removals").isNumber());
+        mvc.perform(get("/api/admin/summary")).andExpect(status().isUnauthorized());
     }
 
     // ---------------------------------------------------------------- jobs
@@ -352,12 +380,34 @@ class PipelineApiTests {
         mvc.perform(auth(get("/api/admin/jobs?status=FAILED")))
                 .andExpect(jsonPath("$.items[*].id", hasItem((int) failed)))
                 .andExpect(jsonPath("$.counts.failed").isNumber());
+
+        // "done in the last 24 hours" counts by finish time, not by creation
+        long recentBefore = jdbc.sql("SELECT count(*) FROM jobs WHERE status = 'DONE' AND finished_at >= ?")
+                .param(clock.instant().atOffset(java.time.ZoneOffset.UTC).minusHours(24)).query(Long.class).single();
+        jdbc.sql("INSERT INTO jobs (type, status, finished_at) VALUES ('read_post', 'DONE', ?), ('read_post', 'DONE', ?)")
+                .param(clock.instant().atOffset(java.time.ZoneOffset.UTC).minusHours(2))
+                .param(clock.instant().atOffset(java.time.ZoneOffset.UTC).minusHours(30))
+                .update();
+        mvc.perform(auth(get("/api/admin/jobs")))
+                .andExpect(jsonPath("$.counts.doneLast24h").value(recentBefore + 1));
         mvc.perform(auth(post("/api/admin/jobs/" + failed + "/retry"))).andExpect(status().isNoContent());
         assertThat(jdbc.sql("SELECT status || ' ' || attempts FROM jobs WHERE id = ?").param(failed)
                 .query(String.class).single()).isEqualTo("PENDING 0");
         mvc.perform(auth(post("/api/admin/jobs/" + failed + "/retry")))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("JOB_NOT_FAILED"));
+
+        // every failed job at once
+        List<Long> many = List.of(1, 2).stream().map(i -> jdbc.sql("""
+                INSERT INTO jobs (type, status, attempts, last_error) VALUES ('read_post', 'FAILED', 4, 'Gemini 503')
+                RETURNING id""").query(Long.class).single()).toList();
+        String retried = mvc.perform(auth(post("/api/admin/jobs/retry-failed")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat((Integer) JsonPath.read(retried, "$.retried")).isGreaterThanOrEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE id IN (?, ?) AND status = 'PENDING'")
+                .params(many.get(0), many.get(1)).query(Long.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE status = 'FAILED'").query(Long.class).single()).isZero();
 
         TestVenue v = venue("ADMIN", LocalDate.of(2026, 10, 1));
         String queued = mvc.perform(auth(post("/api/admin/venues/" + v.id + "/geocode")))
@@ -372,6 +422,136 @@ class PipelineApiTests {
         mvc.perform(auth(post("/api/admin/venues/scan-duplicates"))).andExpect(status().isAccepted());
         mvc.perform(auth(post("/api/admin/venues/scan-duplicates"))).andExpect(status().isConflict());
         jdbc.sql("DELETE FROM jobs WHERE id = ? OR type IN ('scan_duplicates', 'geocode_venue')").param(failed).update();
+    }
+
+    @Test
+    void geocodeMissingQueuesVenuesWithoutCoordinates() throws Exception {
+        jdbc.sql("DELETE FROM jobs WHERE type = 'geocode_venue'").update();
+        TestVenue missing = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue noAddress = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue awaitingReview = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue merged = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue located = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        jdbc.sql("UPDATE venues SET location = NULL WHERE id IN (?, ?, ?, ?)")
+                .params(missing.id, noAddress.id, awaitingReview.id, merged.id).update();
+        jdbc.sql("UPDATE venues SET address_raw = '  ' WHERE id = ?").param(noAddress.id).update();
+        jdbc.sql("UPDATE venues SET status = 'MERGED', merged_into_id = ? WHERE id = ?").params(located.id, merged.id).update();
+        proposal(awaitingReview.id, null, "ADDRESS", "{\"address\": \"1 Phố Thử, Hà Nội\"}", 1, 0.8);
+
+        String res = mvc.perform(auth(post("/api/admin/venues/geocode-missing")))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        int queued = JsonPath.read(res, "$.queued");
+        assertThat(queued).isPositive().isEqualTo((Integer) JsonPath.read(res, "$.venues"));
+        List<Long> queuedVenues = jdbc.sql("""
+                SELECT (payload ->> 'venueId')::bigint FROM jobs WHERE type = 'geocode_venue' AND status = 'PENDING'""")
+                .query(Long.class).list();
+        assertThat(queuedVenues).hasSize(queued).contains(missing.id)
+                .doesNotContain(noAddress.id, awaitingReview.id, merged.id, located.id);
+
+        // already queued: nothing new
+        mvc.perform(auth(post("/api/admin/venues/geocode-missing")))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.queued").value(0));
+        mvc.perform(post("/api/admin/venues/geocode-missing")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("khach@example.com")))
+                .andExpect(status().isForbidden());
+        jdbc.sql("DELETE FROM jobs WHERE type = 'geocode_venue'").update();
+    }
+
+    @Test
+    void selectedJobsAreRetriedAndSelectedVenuesGeocoded() throws Exception {
+        jdbc.sql("DELETE FROM jobs WHERE type = 'geocode_venue'").update();
+        long failed = jdbc.sql("""
+                INSERT INTO jobs (type, status, attempts, last_error) VALUES ('read_post', 'FAILED', 4, 'Gemini 503')
+                RETURNING id""").query(Long.class).single();
+        long done = jdbc.sql("INSERT INTO jobs (type, status) VALUES ('read_post', 'DONE') RETURNING id")
+                .query(Long.class).single();
+        mvc.perform(auth(json(post("/api/admin/jobs/bulk-retry"), "{\"ids\": [%d, %d]}".formatted(failed, done))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.done").value(1))
+                .andExpect(jsonPath("$.skipped[0].id").value(done));
+        assertThat(jdbc.sql("SELECT status FROM jobs WHERE id = ?").param(failed).query(String.class).single())
+                .isEqualTo("PENDING");
+
+        TestVenue a = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue b = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        mvc.perform(auth(json(post("/api/admin/venues/bulk-geocode"), "{\"ids\": [%d, %d]}".formatted(a.id, b.id))))
+                .andExpect(jsonPath("$.done").value(2));
+        mvc.perform(auth(json(post("/api/admin/venues/bulk-geocode"), "{\"ids\": [%d]}".formatted(a.id))))
+                .andExpect(jsonPath("$.skipped[0].reason", containsString("đang chờ")));
+        jdbc.sql("DELETE FROM jobs WHERE id IN (?, ?) OR type = 'geocode_venue'").params(failed, done).update();
+    }
+
+    // ---------------------------------------------------------------- bulk review
+
+    @Test
+    void bulkApprovalSkipsProposalsThatNeedAHumanLook() throws Exception {
+        TestVenue clean = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue warned = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue approx = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue stale = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        long ok = proposal(clean.id, null, "EVENT", event("Sạch"), 1, 0.9);
+        long withWarning = proposal(warned.id, null, "EVENT", """
+                {"type": "OTHER", "title": "Có cảnh báo", "startDate": "2026-12-10", "endDate": "2026-12-20",
+                 "warnings": ["Không rõ năm"]}""", 1, 0.9);
+        long approximate = proposal(approx.id, null, "ADDRESS", """
+                {"address": "Ngõ 34 Trần Thái Tông, Hà Nội", "lat": 21.0336, "lng": 105.788, "wardMatched": true,
+                 "approximate": true}""", 1, 0.6);
+        long outdated = proposal(stale.id, null, "EVENT", event("Cũ"), 0, 0.9);
+        long reviewed = proposal(clean.id, null, "EVENT", event("Đã từ chối"), 1, 0.9);
+        mvc.perform(auth(json(post("/api/admin/proposals/" + reviewed + "/reject"), "{\"note\": \"Trùng\"}")))
+                .andExpect(status().isOk());
+
+        mvc.perform(auth(json(post("/api/admin/proposals/bulk-approve"), """
+                {"ids": [%d, %d, %d, %d, %d, %d]}""".formatted(ok, withWarning, approximate, outdated, reviewed, ok))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.done").value(1))
+                .andExpect(jsonPath("$.skipped", hasSize(4)))
+                .andExpect(jsonPath("$.skipped[0].label").value(warned.name))
+                .andExpect(jsonPath("$.skipped[0].reason", containsString("Không rõ năm")))
+                .andExpect(jsonPath("$.skipped[1].reason", containsString("gần đúng")))
+                .andExpect(jsonPath("$.skipped[2].reason", containsString("đã đổi")))
+                .andExpect(jsonPath("$.skipped[3].reason", containsString("đã được xử lý")));
+        assertThat(jdbc.sql("SELECT id || ' ' || status FROM proposals WHERE id IN (?, ?, ?, ?) ORDER BY id")
+                .params(ok, withWarning, approximate, outdated).query(String.class).list())
+                .containsExactly(ok + " APPROVED", withWarning + " PENDING", approximate + " PENDING", outdated + " PENDING");
+
+        mvc.perform(auth(json(post("/api/admin/proposals/bulk-reject"), """
+                {"ids": [%d, %d], "note": " "}""".formatted(withWarning, approximate))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.note").exists());
+        mvc.perform(auth(json(post("/api/admin/proposals/bulk-reject"), "{\"ids\": [], \"note\": \"Sai\"}")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.ids").exists());
+        mvc.perform(auth(json(post("/api/admin/proposals/bulk-reject"), """
+                {"ids": [%d, %d], "note": "Ảnh cũ"}""".formatted(withWarning, approximate))))
+                .andExpect(jsonPath("$.done").value(2));
+        assertThat(jdbc.sql("SELECT DISTINCT status || ' ' || review_note FROM proposals WHERE id IN (?, ?)")
+                .params(withWarning, approximate).query(String.class).list()).containsExactly("REJECTED Ảnh cũ");
+        mvc.perform(json(post("/api/admin/proposals/bulk-approve"), "{\"ids\": [" + outdated + "]}")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("khach@example.com")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void approveAllTakesEveryPendingProposalOfTheType() throws Exception {
+        TestVenue a = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue b = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        long first = proposal(a.id, null, "EVENT", event("Một"), 1, 0.9);
+        long second = proposal(b.id, null, "EVENT", event("Hai"), 1, 0.5);
+        long address = proposal(b.id, null, "ADDRESS", """
+                {"address": "12 Ngõ 34 Trần Thái Tông, Hà Nội", "lat": 21.0336, "lng": 105.788, "wardMatched": true}""", 1, 0.9);
+
+        String res = mvc.perform(auth(post("/api/admin/proposals/approve-all").param("type", "EVENT")))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat((Integer) JsonPath.read(res, "$.done")).isGreaterThanOrEqualTo(2);
+        assertThat(jdbc.sql("SELECT status FROM proposals WHERE id IN (?, ?, ?) ORDER BY id")
+                .params(first, second, address).query(String.class).list())
+                .containsExactly("APPROVED", "APPROVED", "PENDING");
+        mvc.perform(auth(post("/api/admin/proposals/approve-all").param("type", "BOGUS")))
+                .andExpect(status().isBadRequest());
     }
 
     // ---------------------------------------------------------------- helpers

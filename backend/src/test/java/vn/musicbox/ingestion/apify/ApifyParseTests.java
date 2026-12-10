@@ -46,6 +46,18 @@ class ApifyParseTests {
     }
 
     @Test
+    void readsThePageProfilePicture() {
+        assertThat(client.avatar("""
+                [{"title": "ZSpace", "pageUrl": "https://www.facebook.com/ZSpacevietnam",
+                  "profilePictureUrl": "https://scontent.xx.fbcdn.net/v/t39/1.jpg?ctp=s200x200",
+                  "coverPhotoUrl": "https://scontent.xx.fbcdn.net/v/t39/2.jpg"}]"""))
+                .isEqualTo("https://scontent.xx.fbcdn.net/v/t39/1.jpg?ctp=s200x200");
+        assertThat(client.avatar("[{\"title\": \"x\"}]")).isNull();
+        assertThat(client.avatar("[{\"profilePictureUrl\": \"http://insecure/1.jpg\"}]")).isNull();
+        assertThat(client.avatar(null)).isNull();
+    }
+
+    @Test
     void emptyOrOddAnswers() {
         assertThat(client.parse("[]")).isEmpty();
         assertThat(client.parse("{\"error\": \"x\"}")).isEmpty();
@@ -58,7 +70,7 @@ class ApifyParseTests {
         assertThat(client.pageError("""
                 [{"url": "https://www.facebook.com/share/18GX2BP5qo/", "error": "age_restricted",
                   "errorDescription": "This content is age-restricted."}]"""))
-                .contains("age_restricted").contains("/share/").doesNotContain("..");
+                .contains("age_restricted").contains("đăng nhập").doesNotContain("..");
         assertThat(client.pageError("""
                 [{"url": "https://www.facebook.com/x", "error": "not_found"}]""")).contains("not_found")
                 .contains("sửa quán");

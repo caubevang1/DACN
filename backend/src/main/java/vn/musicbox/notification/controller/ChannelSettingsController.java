@@ -130,7 +130,8 @@ public class ChannelSettingsController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void unlink() {
         jdbc.sql("""
-                UPDATE users SET telegram_chat_id = NULL, telegram_link_code = NULL, telegram_link_expires_at = NULL
+                UPDATE users SET telegram_chat_id = NULL, telegram_username = NULL,
+                                 telegram_link_code = NULL, telegram_link_expires_at = NULL
                 WHERE id = ?
                 """).param(CurrentUser.id()).update();
     }

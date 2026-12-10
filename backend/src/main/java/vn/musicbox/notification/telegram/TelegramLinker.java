@@ -31,8 +31,8 @@ public class TelegramLinker {
         this.clock = clock;
     }
 
-    /** Reply text for a message, or empty when the bot stays silent. */
-    public Optional<String> handle(long chatId, String text) {
+    /** Reply text for a message, or empty when the bot stays silent. {@code username}: sender's @name, may be null. */
+    public Optional<String> handle(long chatId, String username, String text) {
         Matcher m = START.matcher(text == null ? "" : text.trim());
         if (!m.matches()) {
             return Optional.of("Bot này chỉ gửi thông báo của Music Box Hà Nội. Để liên kết, vào trang Tài khoản "
@@ -51,12 +51,14 @@ public class TelegramLinker {
             if (!valid) {
                 return Optional.<String>empty();
             }
-            jdbc.sql("UPDATE users SET telegram_chat_id = NULL WHERE telegram_chat_id = ?").param(chatId).update();
+            jdbc.sql("UPDATE users SET telegram_chat_id = NULL, telegram_username = NULL WHERE telegram_chat_id = ?")
+                    .param(chatId).update();
             return jdbc.sql("""
-                    UPDATE users SET telegram_chat_id = ?, telegram_link_code = NULL, telegram_link_expires_at = NULL
+                    UPDATE users SET telegram_chat_id = ?, telegram_username = ?,
+                                     telegram_link_code = NULL, telegram_link_expires_at = NULL
                     WHERE telegram_link_code = ? AND telegram_link_expires_at > ?
                     RETURNING display_name
-                    """).params(chatId, code, now).query(String.class).optional();
+                    """).params(chatId, username, code, now).query(String.class).optional();
         });
         return Optional.of(name
                 .map(n -> "Đã liên kết với tài khoản " + n + ". Bạn sẽ nhận thông báo đặt phòng tại đây.")

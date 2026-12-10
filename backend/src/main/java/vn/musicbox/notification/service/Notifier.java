@@ -20,6 +20,10 @@ public class Notifier {
     public static final String BOOKING_REMINDER = "BOOKING_REMINDER";
     public static final String BOOKING_CONFIRMED = "BOOKING_CONFIRMED";
     public static final String BOOKING_CANCELLED = "BOOKING_CANCELLED";
+    /** In the app only: the request waits for the venue. */
+    public static final String BOOKING_PENDING = "BOOKING_PENDING";
+    /** In the app only: the booking ended. */
+    public static final String BOOKING_COMPLETED = "BOOKING_COMPLETED";
     public static final String OTHER = "OTHER";
 
     /** Short title per type: email subject, push and Telegram heading. */
@@ -48,14 +52,23 @@ public class Notifier {
     }
 
     public long notify(long userId, String type, String content, Long bookingId, Long proposalId, String link) {
-        long id = jdbc.sql("""
+        long id = insert(userId, type, content, bookingId, proposalId, link);
+        jobs.enqueue(JobTypes.SEND_NOTIFICATION, Map.of("notificationId", id), JobTypes.SEND_NOTIFICATION + ":" + id);
+        return id;
+    }
+
+    /** Shown in the app's notification list only: nothing is emailed, pushed or sent to Telegram. */
+    public long notifyInApp(long userId, String type, String content, Long bookingId, String link) {
+        return insert(userId, type, content, bookingId, null, link);
+    }
+
+    private long insert(long userId, String type, String content, Long bookingId, Long proposalId, String link) {
+        return jdbc.sql("""
                 INSERT INTO notifications (user_id, type, content, booking_id, proposal_id, link)
                 VALUES (?, ?, ?, ?, ?, ?) RETURNING id
                 """)
                 .params(userId, type, content, bookingId, proposalId, link)
                 .query(Long.class)
                 .single();
-        jobs.enqueue(JobTypes.SEND_NOTIFICATION, Map.of("notificationId", id), JobTypes.SEND_NOTIFICATION + ":" + id);
-        return id;
     }
 }

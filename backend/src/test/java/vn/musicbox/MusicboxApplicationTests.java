@@ -39,7 +39,7 @@ class MusicboxApplicationTests {
                 WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
                   AND table_name NOT IN ('spatial_ref_sys', 'flyway_schema_history')
                 """).query(Long.class).single();
-        assertThat(tables).isEqualTo(20);     // 19 in V1 + removal_requests (V3)
+        assertThat(tables).isEqualTo(22);     // 19 in V1 + removal_requests (V3) + saved_venues, password_resets (V7)
     }
 
     @Test

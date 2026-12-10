@@ -116,10 +116,6 @@ public final class PriceDiff {
                 List.copyOf(types.values()), List.copyOf(rules.values()), null, null);
     }
 
-    public static boolean anyAccepted(Map<String, Decision> decisions) {
-        return decisions.values().stream().anyMatch(d -> d.action() == Action.ACCEPT);
-    }
-
     static String ruleKey(RuleDraft r) {
         String days = r.days() == null ? "" : new TreeSet<>(r.days()).stream().map(String::valueOf)
                 .collect(Collectors.joining(","));

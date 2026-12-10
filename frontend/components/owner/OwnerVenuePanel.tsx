@@ -1,34 +1,68 @@
 "use client";
 
 import Link from "next/link";
-import { use, useCallback, useEffect, useState } from "react";
+import { use, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
 import PriceDraftEditor from "@/components/admin/PriceDraftEditor";
-import VenueEditor from "@/components/admin/VenueEditor";
-import { FormMessage } from "@/components/auth/FormField";
-import OpeningHoursEditor from "@/components/owner/OpeningHoursEditor";
-import RoomsEditor, { type RoomsBody } from "@/components/owner/RoomsEditor";
+import { Loading } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { VenueThumb } from "@/components/common/VenueThumb";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { type SaveError, toSaveError } from "@/lib/api/saveError";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { VenueEditView } from "@/lib/types/admin";
 import type { HourView, OwnerVenueData } from "@/lib/types/owner";
-import { formatDate, type PriceDraft } from "@/lib/types/pipeline";
+import type { PriceDraft } from "@/lib/types/pipeline";
+import type { PriceOrigin } from "@/lib/types/venue";
+import { ownerVenueStatus, priceOrigin } from "@/lib/ui/status";
+import { cn } from "@/lib/utils";
+import { formatDate } from "@/lib/venue/format";
+import { HoursSection, hoursSummary } from "./listing/HoursSection";
+import { InfoSection, type InfoValue, infoBody, infoErrors, infoSummary, infoValue } from "./listing/InfoSection";
+import { RoomsSection, type RoomsValue, roomsBody, roomsSummary, roomsValue } from "./listing/RoomsSection";
+import { OWNER_VENUES_CHANGED } from "./useOwnedVenues";
 
-const ORIGIN_LABEL: Record<string, string> = {
-  OWNER: "chủ quán nhập",
-  OWNER_CONFIRMED: "chủ quán xác nhận",
-  ADMIN: "quản trị viên nhập",
-  AI: "đọc từ bài đăng",
-};
+const EMPTY_PRICES: PriceDraft = { effectiveFrom: null, roomTypes: [], rules: [], notes: null };
 
-const EMPTY: PriceDraft = { effectiveFrom: null, roomTypes: [], rules: [], notes: null };
+type Part = "info" | "online" | "hours" | "rooms" | "prices";
+const PARTS: { id: Part; label: string }[] = [
+  { id: "info", label: "Thông tin quán" },
+  { id: "online", label: "Nhận đặt online" },
+  { id: "hours", label: "Giờ mở cửa" },
+  { id: "rooms", label: "Phòng" },
+  { id: "prices", label: "Bảng giá" },
+];
 
-/** Owner portal for one venue: info, opening hours, rooms, price list. Changes are published immediately. */
+type Draft = { info: InfoValue; online: boolean; hours: HourView[]; rooms: RoomsValue; prices: PriceDraft };
+
+function draftOf(info: VenueEditView, data: OwnerVenueData): Draft {
+  return {
+    info: infoValue(info),
+    online: data.onlineBooking,
+    hours: data.openingHours,
+    rooms: roomsValue(data.roomTypes, data.rooms),
+    prices: data.priceList ?? EMPTY_PRICES,
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * Listing editor of one venue: info, online booking, opening hours, rooms and price list on one page, saved together
+ * in one request after one version check, so a bad part keeps every other part unsaved too.
+ */
 export default function OwnerVenuePanel({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { authRequest } = useAuth();
   const [info, setInfo] = useState<VenueEditView | null>(null);
   const [data, setData] = useState<OwnerVenueData | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<(SaveError & { code?: string }) | null>(null);
+  const [pending, setPending] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -38,117 +72,214 @@ export default function OwnerVenuePanel({ params }: { params: Promise<{ id: stri
         if (cancelled) return;
         setInfo(i);
         setData(d);
+        setDraft(draftOf(i, d));
       })
-      .catch((err) => !cancelled && setError(err instanceof ApiError ? err.message : "Không tải được dữ liệu quán"));
+      .catch((err) => !cancelled && setLoadError(err instanceof ApiError ? err.message : "Không tải được dữ liệu quán"));
     return () => {
       cancelled = true;
     };
   }, [authRequest, id, reload]);
 
-  /** Saves one section; any save bumps the venue version, so everything is reloaded afterwards. */
-  const save = useCallback(
-    async (path: string, body: Record<string, unknown>) => {
-      if (!data) return;
-      try {
-        await authRequest<OwnerVenueData>(`/owner/venues/${id}/${path}`, { method: "PUT", body: { venueVersion: data.dataVersion, ...body } });
-      } finally {
-        setReload((r) => r + 1);
-      }
-    },
-    [authRequest, data, id],
-  );
+  const saved = useMemo(() => (info && data ? draftOf(info, data) : null), [info, data]);
+  const changed = useMemo(() => PARTS.filter((p) => saved && draft && !same(saved[p.id], draft[p.id])).map((p) => p.id), [saved, draft]);
 
-  if (error) return <FormMessage tone="error">{error}</FormMessage>;
-  if (!info || !data) return <p className="text-sm text-zinc-500">Đang tải…</p>;
+  if (loadError) return <Notice tone="danger">{loadError}</Notice>;
+  if (!info || !data || !draft || !saved) return <Loading />;
+
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft({ ...draft, [key]: value });
+  const fieldErrors = infoErrors(saveError?.fields ?? {});
+  const hourProblems = saveError && saveError.problems.length > 0 && saveError.code === "OPENING_HOURS_INVALID" ? saveError.problems : [];
+  const errorPart: Part | null =
+    Object.keys(fieldErrors).length > 0 ? "info" : saveError?.code === "OPENING_HOURS_INVALID" ? "hours" : saveError ? errorPartOf(saveError) : null;
+
+  async function save() {
+    if (!draft || !info || !data) return;
+    setPending(true);
+    setSaveError(null);
+    try {
+      await authRequest(`/owner/venues/${id}`, {
+        method: "PUT",
+        body: {
+          venueVersion: data.dataVersion,
+          info: changed.includes("info") ? infoBody(draft.info, info) : null,
+          onlineBooking: changed.includes("online") ? draft.online : null,
+          hours: changed.includes("hours") ? draft.hours : null,
+          rooms: changed.includes("rooms") ? roomsBody(draft.rooms) : null,
+          priceList: changed.includes("prices") ? { ...draft.prices, warnings: undefined } : null,
+        },
+      });
+      toast.success("Đã lưu. Thông tin mới hiển thị ngay trên trang quán.");
+      window.dispatchEvent(new Event(OWNER_VENUES_CHANGED));
+      setReload((r) => r + 1);
+    } catch (err) {
+      setSaveError(withCode(err));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const summaries: Record<Part, string> = {
+    info: infoSummary(draft.info),
+    online: draft.online ? "Đang bật · nút “Đặt phòng” hiện trên trang quán" : "Đang tắt · khách gọi điện cho quán",
+    hours: hoursSummary(draft.hours),
+    rooms: roomsSummary(draft.rooms),
+    prices: data.priceOrigin
+      ? `Xác nhận ngày ${formatDate(data.priceConfirmedAt!)}${draft.prices.effectiveFrom ? ` · áp dụng từ ${formatDate(draft.prices.effectiveFrom)}` : ""}`
+      : "Chưa có bảng giá",
+  };
 
   return (
-    <div className="flex flex-col gap-10">
-      {data.awaitingConfirmation > 0 && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          Có {data.awaitingConfirmation} thay đổi từ bài bạn gửi đang chờ xác nhận.{" "}
-          <Link href={`/owner/venues/${id}/confirm`} className="font-medium underline">
-            Xem và xác nhận
-          </Link>
-        </p>
-      )}
+    <div className="flex items-start gap-12">
+      <aside className="sticky top-24 hidden w-[340px] shrink-0 flex-col gap-3 lg:flex xl:w-[380px]">
+        <h1 className="mb-2 text-[26px] leading-8 font-semibold tracking-[-0.01em]">Trình chỉnh sửa quán</h1>
+        <div className="mb-2 flex items-center gap-3">
+          <VenueThumb name={info.name} src={info.avatar?.url} className="size-16 rounded-xl text-xl" />
+          <div className="flex min-w-0 flex-col gap-1">
+            <b className="truncate font-semibold">{info.name}</b>
+            <StatusBadge status={ownerVenueStatus(info.status)} className="self-start" />
+          </div>
+        </div>
+        <nav aria-label="Các mục của quán" className="flex flex-col gap-3">
+          {PARTS.map((p) => (
+            <a
+              key={p.id}
+              href={`#${p.id}`}
+              className={cn(
+                "flex flex-col gap-1 rounded-card border border-border-soft px-5 py-4 transition-colors hover:border-foreground",
+                errorPart === p.id && "border-2 border-destructive px-[19px] py-[15px]",
+              )}
+            >
+              <b className="flex items-center gap-2 font-semibold">
+                {p.label}
+                {changed.includes(p.id) && <span className="size-2 rounded-full bg-amber-500" aria-label="có thay đổi chưa lưu" />}
+              </b>
+              <span className="truncate text-sm text-text-secondary">{summaries[p.id]}</span>
+            </a>
+          ))}
+        </nav>
+      </aside>
 
-      <Section title="Thông tin quán" hint="Trạng thái, chuỗi và fanpage do quản trị viên quản lý.">
-        <VenueEditor key={info.dataVersion} venue={info} owner onSaved={() => setReload((r) => r + 1)} />
-      </Section>
+      <div className="flex min-w-0 max-w-[900px] flex-1 flex-col">
+        <h1 className="mb-4 text-[26px] leading-8 font-semibold lg:hidden">Trình chỉnh sửa quán</h1>
+        {data.awaitingConfirmation > 0 && (
+          <Notice
+            tone="warning"
+            className="mb-6"
+            title={`${data.awaitingConfirmation} thay đổi từ fanpage đang chờ bạn xác nhận`}
+            action={
+              <Button asChild size="sm" variant="outline" className="bg-card">
+                <Link href={`/owner/venues/${id}/confirm`}>Xem và xác nhận</Link>
+              </Button>
+            }
+          />
+        )}
 
-      <Section title="Giờ mở cửa">
-        <OpeningHoursEditor key={`h${data.dataVersion}`} hours={data.openingHours} onSave={(hours: HourView[]) => save("opening-hours", { hours })} />
-      </Section>
+        <Section id="info" title="Thông tin quán">
+          <InfoSection venue={info} value={draft.info} onChange={(v) => set("info", v)} disabled={pending} errors={fieldErrors} />
+        </Section>
 
-      <Section title="Phòng" hint="Loại phòng dùng trong bảng giá; phòng dùng khi khách đặt lịch.">
-        <RoomsEditor key={`r${data.dataVersion}`} roomTypes={data.roomTypes} rooms={data.rooms} onSave={(body: RoomsBody) => save("rooms", body)} />
-      </Section>
+        <Section id="online" title="Nhận đặt online">
+          <label className="flex items-start justify-between gap-6 rounded-card border border-border-soft p-5">
+            <span className="flex flex-col gap-1">
+              <b className="font-semibold">Cho khách đặt phòng trên Music Box</b>
+              <span className="text-sm text-text-secondary">
+                Tắt khi quán tạm ngừng nhận đặt trước: nút “Đặt phòng” ẩn đi, khách được nhắc gọi điện cho quán. Đơn đã đặt vẫn giữ.
+              </span>
+            </span>
+            <Switch checked={draft.online} onCheckedChange={(c) => set("online", c)} disabled={pending} aria-label="Nhận đặt online" />
+          </label>
+        </Section>
 
-      <Section
-        title="Bảng giá"
-        hint={
-          data.priceOrigin
-            ? `Bảng đang hiển thị: ${ORIGIN_LABEL[data.priceOrigin] ?? data.priceOrigin}, ngày ${formatDate(data.priceConfirmedAt)}. Lưu là công bố ngay.`
-            : "Quán chưa có bảng giá. Lưu là công bố ngay."
-        }
-      >
-        <PriceEditor key={`p${data.dataVersion}`} current={data.priceList} onSave={(draft) => save("price-list", { draft })} />
-      </Section>
+        <Section
+          id="hours"
+          title="Giờ mở cửa"
+          description="Giờ đóng nhỏ hơn giờ mở được hiểu là qua đêm, sang ngày hôm sau; 00:00 – 00:00 là mở 24 giờ."
+        >
+          <HoursSection value={draft.hours} onChange={(v) => set("hours", v)} disabled={pending} problems={hourProblems} />
+        </Section>
+
+        <Section id="rooms" title="Phòng" description="Loại phòng dùng trong bảng giá; phòng dùng khi khách đặt lịch.">
+          <RoomsSection value={draft.rooms} onChange={(v) => set("rooms", v)} disabled={pending} />
+        </Section>
+
+        <Section
+          id="prices"
+          title="Bảng giá"
+          badge={data.priceOrigin ? <StatusBadge status={priceOrigin(data.priceOrigin as PriceOrigin)} /> : null}
+          description="Lưu là công bố ngay trên trang quán."
+          last
+        >
+          <PriceDraftEditor
+            draft={draft.prices}
+            current={data.priceList}
+            editable={!pending}
+            onChange={(v) => set("prices", v)}
+            effectiveHint="Bỏ trống: áp dụng từ ngày lưu."
+          />
+        </Section>
+
+        <div className="sticky bottom-0 z-20 -mx-5 flex flex-wrap items-center justify-between gap-3 border-t border-divider bg-background px-5 py-4 md:mx-0 md:px-0">
+          <span className={cn("text-sm", saveError ? "text-destructive-foreground" : "text-text-secondary")} role="status">
+            {saveError
+              ? `${saveError.text}${errorPart ? ` · ở ${PARTS.find((p) => p.id === errorPart)!.label}` : ""}`
+              : changed.length > 0
+                ? `${changed.length} mục có thay đổi chưa lưu: ${changed.map((c) => PARTS.find((p) => p.id === c)!.label).join(", ")}`
+                : "Mọi thay đổi đã được lưu"}
+          </span>
+          <div className="flex items-center gap-4">
+            {changed.length > 0 && (
+              <Button
+                variant="link"
+                disabled={pending}
+                onClick={() => {
+                  setDraft(saved);
+                  setSaveError(null);
+                }}
+              >
+                Hủy
+              </Button>
+            )}
+            <Button variant="tool" size="lg" loading={pending} disabled={changed.length === 0} onClick={() => void save()}>
+              Lưu
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+type SectionProps = { id: Part; title: string; description?: string; badge?: React.ReactNode; last?: boolean; children: React.ReactNode };
+
+function Section({ id, title, description, badge, last, children }: SectionProps) {
   return (
-    <section className="flex flex-col gap-3 rounded-xl border border-zinc-200 p-5 dark:border-zinc-800">
-      <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
-        {hint && <p className="text-sm text-zinc-500">{hint}</p>}
+    <section
+      id={id}
+      aria-labelledby={`${id}-heading`}
+      className={cn("flex scroll-mt-24 flex-col gap-5 py-8 first-of-type:pt-0", !last && "border-b border-divider")}
+    >
+      <div className="flex flex-col gap-1">
+        <h2 id={`${id}-heading`} className="flex flex-wrap items-center gap-2.5 text-[22px] leading-7 font-semibold">
+          {title}
+          {badge}
+        </h2>
+        {description && <p className="text-sm text-text-secondary">{description}</p>}
       </div>
       {children}
     </section>
   );
 }
 
-function PriceEditor({ current, onSave }: { current: PriceDraft | null; onSave: (d: PriceDraft) => Promise<void> }) {
-  const [draft, setDraft] = useState<PriceDraft>(current ?? EMPTY);
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<{ tone: "error" | "success"; text: string; problems?: string[] } | null>(null);
+/** The save error plus the server's error code, to tell which part it belongs to. */
+function withCode(err: unknown): SaveError & { code?: string } {
+  const code = err instanceof ApiError ? err.code : undefined;
+  return { ...toSaveError(err), code };
+}
 
-  async function save() {
-    setPending(true);
-    setMessage(null);
-    try {
-      await onSave({ ...draft, warnings: undefined });
-      setMessage({ tone: "success", text: "Đã công bố bảng giá mới." });
-    } catch (err) {
-      const problems = err instanceof ApiError ? ((err.body as { problems?: string[] } | undefined)?.problems ?? []) : [];
-      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Lưu thất bại", problems });
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-3">
-      {message && (
-        <FormMessage tone={message.tone}>
-          {message.text}
-          {message.problems && message.problems.length > 0 && (
-            <ul className="mt-1 list-disc pl-5">
-              {message.problems.map((p) => (
-                <li key={p}>{p}</li>
-              ))}
-            </ul>
-          )}
-        </FormMessage>
-      )}
-      <PriceDraftEditor draft={draft} current={current} editable={!pending} onChange={setDraft} />
-      <div>
-        <button type="button" onClick={save} disabled={pending} className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900">
-          Công bố bảng giá
-        </button>
-      </div>
-    </div>
-  );
+/** Codes the server answers for one part of the listing. */
+function errorPartOf(err: SaveError & { code?: string }): Part | null {
+  const code = err.code ?? "";
+  if (code.startsWith("PRICE")) return "prices";
+  if (code.startsWith("ROOM")) return "rooms";
+  return null;
 }

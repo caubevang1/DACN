@@ -60,6 +60,50 @@ class AdminVenueTests {
         mvc.perform(auth(get("/api/admin/chains"))).andExpect(jsonPath("$[*].slug", hasItem("lici")));
     }
 
+    @Test
+    void listShowsAddressOwnerAndMissingLocations() throws Exception {
+        long missing = jdbc.sql("SELECT count(*) FROM venues WHERE location IS NULL AND status <> 'MERGED'")
+                .query(Long.class).single();
+        String body = mvc.perform(auth(get("/api/admin/venues?ward=Cầu Giấy&size=200")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.missingLocation").value(missing))
+                .andReturn().getResponse().getContentAsString();
+        List<String> wards = JsonPath.read(body, "$.items[*].ward");
+        assertThat(wards).isNotEmpty().allMatch("Cầu Giấy"::equals);
+        mvc.perform(auth(get("/api/admin/venues?q=lici-music-box")))
+                .andExpect(jsonPath("$.items[0].address").isString());
+    }
+
+    @Test
+    void listFiltersByAddressChainMissingLocationAndOwnerWithStatsOverEverything() throws Exception {
+        long all = jdbc.sql("SELECT count(*) FROM venues WHERE status <> 'MERGED'").query(Long.class).single();
+        long owned = jdbc.sql("SELECT count(*) FROM venues WHERE owner_id IS NOT NULL AND status <> 'MERGED'")
+                .query(Long.class).single();
+        String missing = mvc.perform(auth(get("/api/admin/venues?missingLocation=true&size=200")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stats.all").value(all))
+                .andExpect(jsonPath("$.stats.withOwner").value(owned))
+                .andReturn().getResponse().getContentAsString();
+        List<Boolean> located = JsonPath.read(missing, "$.items[*].hasLocation");
+        assertThat(located).allMatch(b -> !b);
+        String withOwner = mvc.perform(auth(get("/api/admin/venues?hasOwner=true&size=200")))
+                .andExpect(jsonPath("$.total").value(owned))
+                .andReturn().getResponse().getContentAsString();
+        List<String> owners = JsonPath.read(withOwner, "$.items[*].ownerEmail");
+        assertThat(owners).doesNotContainNull();
+
+        String s = suffix();
+        long id = createVenue("Quán Địa Chỉ " + s, 21.02, 105.84);
+        jdbc.sql("UPDATE venues SET address_raw = ? WHERE id = ?").param("77 Phố Tìm Kiếm " + s).param(id).update();
+        mvc.perform(auth(get("/api/admin/venues?q=pho tim kiem " + s.toLowerCase())))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(id));
+        String byChain = mvc.perform(auth(get("/api/admin/venues?q=Lici&size=200")))
+                .andReturn().getResponse().getContentAsString();
+        List<String> chains = JsonPath.read(byChain, "$.items[*].chain");
+        assertThat(chains).isNotEmpty();
+    }
+
     // ---------------------------------------------------------------- create, edit
 
     @Test
@@ -148,6 +192,25 @@ class AdminVenueTests {
                 .andExpect(jsonPath("$.code").value("VENUE_MERGED"));
     }
 
+    @Test
+    void statusIsChangedInBulkExceptForMergedVenues() throws Exception {
+        long a = createVenue("Quán Ẩn A " + suffix(), 21.02, 105.8);
+        long b = createVenue("Quán Ẩn B " + suffix(), 21.03, 105.8);
+        long merged = jdbc.sql("SELECT id FROM venues WHERE slug = 'man-mat-station-cs2'").query(Long.class).single();
+        mvc.perform(auth(json(post("/api/admin/venues/bulk-status"), """
+                {"ids": [%d, %d, %d], "status": "HIDDEN"}""".formatted(a, b, merged))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.done").value(2))
+                .andExpect(jsonPath("$.skipped[0].id").value(merged));
+        assertThat(jdbc.sql("SELECT status || ' ' || data_version FROM venues WHERE id IN (?, ?)").params(a, b)
+                .query(String.class).list()).containsOnly("HIDDEN 2");
+        assertThat(auditCount("VENUE_UPDATED", a)).isEqualTo(1);
+        mvc.perform(auth(json(post("/api/admin/venues/bulk-status"), "{\"ids\": [%d], \"status\": \"HIDDEN\"}".formatted(a))))
+                .andExpect(jsonPath("$.skipped[0].reason").value("Quán đã ở trạng thái này"));
+        mvc.perform(auth(json(post("/api/admin/venues/bulk-status"), "{\"ids\": [%d], \"status\": \"MERGED\"}".formatted(a))))
+                .andExpect(status().isBadRequest());
+    }
+
     // ---------------------------------------------------------------- CSV import
 
     @Test
@@ -167,13 +230,25 @@ class AdminVenueTests {
                 .andExpect(jsonPath("$.total").value(5))
                 .andExpect(jsonPath("$.created.length()").value(1))
                 .andExpect(jsonPath("$.created[0].line").value(2))
+                .andExpect(jsonPath("$.created[0].address").value("12 Láng Hạ"))
+                .andExpect(jsonPath("$.created[0].ward").value("Láng"))
+                .andExpect(jsonPath("$.created[0].hasLocation").value(true))
                 .andExpect(jsonPath("$.errors[*].line", org.hamcrest.Matchers.contains(3, 4)))
                 .andExpect(jsonPath("$.skipped[*].line", org.hamcrest.Matchers.contains(5, 6)));
         assertThat(venueCount()).isEqualTo(before);
 
-        // real import with errors: 400, nothing written
-        mvc.perform(csv(csv, false)).andExpect(status().isBadRequest());
-        assertThat(venueCount()).isEqualTo(before);
+        // bad rows are reported with what they said, so they can be found and fixed
+        mvc.perform(csv(csv, true))
+                .andExpect(jsonPath("$.errors[1].name").value("Quán CSV B " + s))
+                .andExpect(jsonPath("$.errors[1].address").doesNotExist())
+                .andExpect(jsonPath("$.errors[0].address").value("thiếu tên"));
+
+        // a real import adds the valid rows and leaves the others out
+        mvc.perform(csv(csv, false))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.created.length()").value(1))
+                .andExpect(jsonPath("$.errors.length()").value(2));
+        assertThat(venueCount()).isEqualTo(before + 1);
     }
 
     @Test

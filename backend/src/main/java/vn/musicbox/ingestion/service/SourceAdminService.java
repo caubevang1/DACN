@@ -4,10 +4,11 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,6 +23,7 @@ import vn.musicbox.job.JobTypes;
 import vn.musicbox.shared.audit.AuditService;
 import vn.musicbox.shared.exception.ApiException;
 import vn.musicbox.shared.storage.FileStorage;
+import vn.musicbox.shared.storage.Images;
 import vn.musicbox.shared.storage.FileStorage.StoredFile;
 import vn.musicbox.shared.storage.FileStorage.StoredFileNotFoundException;
 
@@ -33,8 +35,9 @@ import vn.musicbox.shared.storage.FileStorage.StoredFileNotFoundException;
 @Service
 public class SourceAdminService {
 
-    public static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+    public static final int MAX_IMAGE_BYTES = Images.MAX_BYTES;
     public static final int MAX_POST_CHARS = 20_000;
+    public static final int MAX_POST_IMAGES = 5;
     public static final String ADMIN_CHANNEL = "ADMIN_UPLOAD";
     public static final String OWNER_CHANNEL = "OWNER_SUBMIT";
     private static final Pattern HTTPS_URL = Pattern.compile("^https://\\S+$");
@@ -61,9 +64,9 @@ public class SourceAdminService {
         checkVenue(venueId);
         String mime = imageType(image);
         String checkedUrl = checkUrl(url);
-        String key = store(image, mime);
-        return inTransactionOrDelete(key, () -> create(actorId, venueId, "IMAGE", ADMIN_CHANNEL, checkedUrl, key, null,
-                postedOn, JobTypes.EXTRACT_PRICE));
+        List<String> keys = List.of(store(image, mime));
+        return inTransactionOrDelete(keys, () -> create(actorId, venueId, "IMAGE", ADMIN_CHANNEL, checkedUrl, keys,
+                null, postedOn, JobTypes.EXTRACT_PRICE));
     }
 
     /** Post (text, optionally one image): POST source + read_post job. */
@@ -78,8 +81,8 @@ public class SourceAdminService {
             throw ApiException.badRequest("POST_TOO_LONG", "Bài đăng dài quá " + MAX_POST_CHARS + " ký tự");
         }
         String checkedUrl = checkUrl(url);
-        String key = image == null ? null : store(image, imageType(image));
-        return inTransactionOrDelete(key, () -> create(actorId, venueId, "POST", ADMIN_CHANNEL, checkedUrl, key,
+        List<String> keys = image == null ? List.of() : List.of(store(image, imageType(image)));
+        return inTransactionOrDelete(keys, () -> create(actorId, venueId, "POST", ADMIN_CHANNEL, checkedUrl, keys,
                 content.isEmpty() ? null : content, postedOn, JobTypes.READ_POST));
     }
 
@@ -87,11 +90,11 @@ public class SourceAdminService {
      * Owner's post (link optional, text and/or image): OWNER source + read_post job. The worker compares it
      * with current data and the owner confirms the changes. A link alone can't be read yet (no crawler).
      */
-    public SourceCreated ownerSubmit(long ownerId, long venueId, String text, byte[] image, String url) {
+    public SourceCreated ownerSubmit(long ownerId, long venueId, String text, List<byte[]> images, String url) {
         checkVenue(venueId);
         String content = text == null ? "" : text.strip();
         String checkedUrl = checkUrl(url);
-        if (content.isEmpty() && image == null) {
+        if (content.isEmpty() && images.isEmpty()) {
             throw ApiException.badRequest(checkedUrl != null ? "SOURCE_LINK_ONLY" : "POST_EMPTY",
                     checkedUrl != null
                             ? "Hệ thống chưa đọc được bài chỉ có đường dẫn; hãy gửi kèm ảnh bảng giá hoặc dán nội dung bài"
@@ -100,9 +103,18 @@ public class SourceAdminService {
         if (content.length() > MAX_POST_CHARS) {
             throw ApiException.badRequest("POST_TOO_LONG", "Bài đăng dài quá " + MAX_POST_CHARS + " ký tự");
         }
-        String key = image == null ? null : store(image, imageType(image));
-        return inTransactionOrDelete(key, () -> create(ownerId, venueId, "OWNER", OWNER_CHANNEL, checkedUrl, key,
-                content.isEmpty() ? null : content, null, JobTypes.READ_POST));
+        if (images.size() > MAX_POST_IMAGES) {
+            throw ApiException.badRequest("POST_TOO_MANY_IMAGES", "Mỗi bài gửi tối đa " + MAX_POST_IMAGES + " ảnh");
+        }
+        List<String> types = images.stream().map(SourceAdminService::imageType).toList();
+        List<String> keys = new ArrayList<>();
+        return inTransactionOrDelete(keys, () -> {
+            for (int i = 0; i < images.size(); i++) {
+                keys.add(store(images.get(i), types.get(i)));
+            }
+            return create(ownerId, venueId, "OWNER", OWNER_CHANNEL, checkedUrl, keys,
+                    content.isEmpty() ? null : content, null, JobTypes.READ_POST);
+        });
     }
 
     public SourcePage list(Long venueId, int limit) {
@@ -117,7 +129,9 @@ public class SourceAdminService {
     private SourcePage list(String channel, Long venueId, int limit) {
         List<SourceRow> items = jdbc.sql("""
                 SELECT s.id, s.venue_id, v.name AS venue_name, v.slug AS venue_slug, s.kind, s.channel, s.url,
-                       s.file_key IS NOT NULL AS has_file, left(s.content_text, 240) AS preview,
+                       s.file_key IS NOT NULL AS has_file,
+                       CASE WHEN s.file_key IS NULL THEN 0 ELSE 1 + cardinality(s.more_file_keys) END AS file_count,
+                       left(s.content_text, 240) AS preview,
                        s.posted_at, s.collected_at, s.result,
                        j.id AS job_id, j.status AS job_status, j.attempts AS job_attempts, j.last_error AS job_error,
                        (SELECT count(*) FROM proposals p WHERE p.source_id = s.id) AS proposals,
@@ -141,7 +155,7 @@ public class SourceAdminService {
                 .query((rs, i) -> new SourceRow(rs.getLong("id"), (Long) rs.getObject("venue_id"),
                         rs.getString("venue_name"), rs.getString("venue_slug"), rs.getString("kind"),
                         rs.getString("channel"), rs.getString("url"), rs.getBoolean("has_file"),
-                        rs.getString("preview"), rs.getObject("posted_at", OffsetDateTime.class),
+                        rs.getInt("file_count"), rs.getString("preview"), rs.getObject("posted_at", OffsetDateTime.class),
                         rs.getObject("collected_at", OffsetDateTime.class), rs.getString("result"),
                         (Long) rs.getObject("job_id"), rs.getString("job_status"),
                         (Integer) rs.getObject("job_attempts"), rs.getString("job_error"), rs.getLong("proposals"),
@@ -150,10 +164,10 @@ public class SourceAdminService {
         return new SourcePage(items);
     }
 
-    /** Original source file (shown next to the proposal on the review page). */
-    public StoredFile file(long sourceId) {
-        String key = jdbc.sql("SELECT file_key FROM sources WHERE id = ?").param(sourceId).query(String.class)
-                .optional()
+    /** Original source file {@code index} (0 = the first image), shown next to the proposal on the review page. */
+    public StoredFile file(long sourceId, int index) {
+        String key = jdbc.sql("SELECT (file_key || more_file_keys)[?] FROM sources WHERE id = ?")
+                .params(index + 1, sourceId).query(String.class).list().stream().filter(Objects::nonNull).findFirst()
                 .orElseThrow(() -> ApiException.notFound("SOURCE_FILE_NOT_FOUND", "Nguồn này không có ảnh"));
         try {
             return storage.get(key);
@@ -167,13 +181,18 @@ public class SourceAdminService {
         return jdbc.sql("SELECT venue_id FROM sources WHERE id = ?").param(sourceId).query(Long.class).optional();
     }
 
-    private SourceCreated create(long actorId, long venueId, String kind, String channel, String url, String fileKey,
-            String text, LocalDate postedOn, String jobType) {
+    /** {@code fileKeys}: the first goes to {@code file_key}, the rest to {@code more_file_keys}. */
+    private SourceCreated create(long actorId, long venueId, String kind, String channel, String url,
+            List<String> fileKeys, String text, LocalDate postedOn, String jobType) {
+        String fileKey = fileKeys.isEmpty() ? null : fileKeys.getFirst();
+        String[] more = fileKeys.isEmpty() ? new String[0]
+                : fileKeys.subList(1, fileKeys.size()).toArray(String[]::new);
         OffsetDateTime posted = postedOn == null ? null
                 : ZonedDateTime.of(postedOn.atStartOfDay(), clock.getZone()).toOffsetDateTime();
         long sourceId = jdbc.sql("""
-                INSERT INTO sources (venue_id, kind, channel, url, file_key, content_text, posted_at, collected_at)
-                VALUES (:venue, :kind, :channel, :url, :file, :text, :posted, :now)
+                INSERT INTO sources (venue_id, kind, channel, url, file_key, more_file_keys, content_text, posted_at,
+                                     collected_at)
+                VALUES (:venue, :kind, :channel, :url, :file, :more, :text, :posted, :now)
                 RETURNING id
                 """)
                 .param("venue", venueId)
@@ -181,6 +200,7 @@ public class SourceAdminService {
                 .param("channel", channel)
                 .param("url", url)
                 .param("file", fileKey)
+                .param("more", more)
                 .param("text", text)
                 .param("posted", posted)
                 .param("now", OffsetDateTime.now(clock))
@@ -191,18 +211,19 @@ public class SourceAdminService {
         after.put("venueId", venueId);
         after.put("kind", kind);
         after.put("channel", channel);
-        after.put("fileKey", fileKey);
+        after.put("fileKeys", fileKeys);
         after.put("url", url);
         after.put("jobId", jobId);
         audit.record(actorId, "SOURCE_CREATED", "source", sourceId, null, after);
         return new SourceCreated(sourceId, jobId);
     }
 
-    private SourceCreated inTransactionOrDelete(String key, java.util.function.Supplier<SourceCreated> work) {
+    /** Runs {@code work} in a transaction; on failure deletes the files stored so far ({@code keys} may grow). */
+    private SourceCreated inTransactionOrDelete(List<String> keys, java.util.function.Supplier<SourceCreated> work) {
         try {
             return tx.execute(s -> work.get());
         } catch (RuntimeException e) {
-            if (key != null) {
+            for (String key : keys) {
                 try {
                     storage.delete(key);
                 } catch (RuntimeException ignored) {
@@ -215,14 +236,7 @@ public class SourceAdminService {
 
     private String store(byte[] bytes, String mime) {
         LocalDate today = LocalDate.now(clock);
-        String ext = switch (mime) {
-            case "image/png" -> "png";
-            case "image/webp" -> "webp";
-            default -> "jpg";
-        };
-        String key = "sources/%d/%02d/%s.%s".formatted(today.getYear(), today.getMonthValue(), UUID.randomUUID(), ext);
-        storage.put(key, bytes, mime);
-        return key;
+        return Images.store(storage, "sources/%d/%02d".formatted(today.getYear(), today.getMonthValue()), bytes, mime);
     }
 
     private void checkVenue(long venueId) {
@@ -245,24 +259,8 @@ public class SourceAdminService {
         return u;
     }
 
-    /** Detects the image type from magic bytes (never trusts the extension or browser Content-Type). */
+    /** Detects the image type from magic bytes (see {@link Images#type}). */
     public static String imageType(byte[] b) {
-        if (b == null || b.length == 0) {
-            throw ApiException.badRequest("IMAGE_EMPTY", "Chưa chọn ảnh");
-        }
-        if (b.length > MAX_IMAGE_BYTES) {
-            throw ApiException.badRequest("IMAGE_TOO_LARGE", "Ảnh lớn hơn 10 MB");
-        }
-        if (b.length > 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) {
-            return "image/jpeg";
-        }
-        if (b.length > 8 && (b[0] & 0xFF) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') {
-            return "image/png";
-        }
-        if (b.length > 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F'
-                && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P') {
-            return "image/webp";
-        }
-        throw ApiException.badRequest("IMAGE_TYPE", "Chỉ nhận ảnh JPG, PNG hoặc WebP");
+        return Images.type(b);
     }
 }

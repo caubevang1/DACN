@@ -13,7 +13,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +28,7 @@ import vn.musicbox.llm.LlmGateway;
 import vn.musicbox.llm.LlmResults.SearchIntentResult;
 import vn.musicbox.search.dto.SearchDtos.ParseResult;
 import vn.musicbox.search.dto.SearchDtos.SearchFilters;
+import vn.musicbox.shared.security.RateLimiter;
 import vn.musicbox.venue.service.VenueQueryService;
 
 /**
@@ -64,7 +64,8 @@ public class SearchIntentService {
     private final Clock clock;
     private final Duration aiTimeout;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
-    private final Map<String, long[]> calls = new ConcurrentHashMap<>();   // client -> {minute, count}
+    /** Model calls per client; over the limit the search falls back to keywords. */
+    private final RateLimiter calls;
     private final Map<String, Cached> cache = new LinkedHashMap<>(64, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Cached> eldest) {
@@ -79,6 +80,7 @@ public class SearchIntentService {
         this.llm = llm;
         this.clock = clock;
         this.aiTimeout = aiTimeout;
+        this.calls = new RateLimiter(clock, AI_CALLS_PER_MINUTE, Duration.ofMinutes(1));
     }
 
     @PreDestroy
@@ -86,7 +88,10 @@ public class SearchIntentService {
         executor.shutdownNow();
     }
 
-    public ParseResult parse(String text, String client) {
+    /**
+     * @param useModel false: rules (and earlier model answers) only
+     */
+    public ParseResult parse(String text, String client, boolean useModel) {
         String sentence = text.strip();
         LocalDateTime now = LocalDateTime.now(clock);
         Rules r = rules(now);
@@ -107,7 +112,10 @@ public class SearchIntentService {
         if (hit != null) {
             return hit;
         }
-        if (!allow(client, now)) {
+        if (!useModel) {
+            return new ParseResult(fallback.filters(), fallback.understood(), KEYWORD, true);
+        }
+        if (!calls.allow(client)) {
             return fallback;
         }
         SearchIntentResult ai;
@@ -252,22 +260,6 @@ public class SearchIntentService {
         synchronized (cache) {
             cache.put(key, new Cached(result, now.plus(CACHE_TTL)));
         }
-    }
-
-    /** Fixed one-minute window per client; over the limit the search falls back to keywords. */
-    private boolean allow(String client, LocalDateTime now) {
-        long minute = now.atZone(clock.getZone()).toEpochSecond() / 60;
-        if (calls.size() > 10_000) {
-            calls.values().removeIf(v -> v[0] != minute);
-        }
-        long[] slot = calls.compute(client == null ? "?" : client, (k, v) -> {
-            if (v == null || v[0] != minute) {
-                return new long[] { minute, 1 };
-            }
-            v[1]++;
-            return v;
-        });
-        return slot[1] <= AI_CALLS_PER_MINUTE;
     }
 
     /** Test hook. */

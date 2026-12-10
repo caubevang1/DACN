@@ -20,6 +20,8 @@ type RequestOptions = {
   body?: unknown;
   accessToken?: string | null;
   signal?: AbortSignal;
+  /** FormData uploads only: called with the sent fraction (0–1) while the body uploads */
+  onUploadProgress?: (fraction: number) => void;
 };
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -31,14 +33,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
 
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, {
+    const init: RequestInit = {
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : isForm ? (options.body as FormData) : JSON.stringify(options.body),
       credentials: "same-origin",
       cache: "no-store",
       signal: options.signal,
-    });
+    };
+    // fetch cannot report upload progress, XMLHttpRequest can
+    res = isForm && options.onUploadProgress ? await xhrFetch(`/api${path}`, init, options.onUploadProgress) : await fetch(`/api${path}`, init);
   } catch {
     throw new ApiError(0, "NETWORK_ERROR", "Không kết nối được máy chủ, vui lòng thử lại");
   }
@@ -78,6 +82,22 @@ export async function apiBlob(path: string, accessToken: string): Promise<Blob> 
     throw new ApiError(res.status, problem.code ?? "HTTP_" + res.status, problem.detail ?? "Không tải được tệp");
   }
   return res.blob();
+}
+
+/** The part of fetch the API calls use, over XMLHttpRequest so the upload can report progress. */
+function xhrFetch(url: string, init: RequestInit, onUploadProgress: (fraction: number) => void): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(init.method ?? "GET", url);
+    for (const [k, v] of Object.entries((init.headers ?? {}) as Record<string, string>)) xhr.setRequestHeader(k, v);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => e.lengthComputable && onUploadProgress(e.loaded / e.total);
+    xhr.onload = () => resolve(new Response(xhr.status === 204 ? null : xhr.responseText, { status: xhr.status }));
+    xhr.onerror = () => reject(new TypeError("Network error"));
+    xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+    init.signal?.addEventListener("abort", () => xhr.abort());
+    xhr.send(init.body as XMLHttpRequestBodyInit | null);
+  });
 }
 
 function safeParse(text: string): unknown {

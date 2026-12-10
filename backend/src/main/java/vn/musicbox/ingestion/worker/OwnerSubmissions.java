@@ -42,15 +42,16 @@ public class OwnerSubmissions {
         boolean owner = fromOwner(source, venue);
         List<Long> ids = new ArrayList<>();
         long prices = 0;
+        long hours = 0;
         long events = 0;
         for (NewProposal p : proposals) {
             Optional<Long> id = repo.insertProposal(p, owner ? "AWAITING_OWNER" : "PENDING");
             if (id.isPresent()) {
                 ids.add(id.get());
-                if ("PRICE_LIST".equals(p.targetType())) {
-                    prices++;
-                } else {
-                    events++;
+                switch (p.targetType()) {
+                    case "PRICE_LIST" -> prices++;
+                    case "OPENING_HOURS" -> hours++;
+                    default -> events++;
                 }
             }
         }
@@ -61,23 +62,32 @@ public class OwnerSubmissions {
         }
         if (!ids.isEmpty()) {
             notifier.notify(venue.ownerId(), Notifier.CHANGES_TO_CONFIRM,
-                    "Bài bạn gửi cho quán " + venue.name() + " có " + describe(prices, events)
+                    "Bài bạn gửi cho quán " + venue.name() + " có " + describe(prices, hours, events)
                             + " so với dữ liệu đang hiển thị. Hãy xem và xác nhận từng dòng.",
                     ids.getFirst(), "/owner/venues/" + venue.id() + "/confirm");
         } else {
             String text = "NO_NEW_INFO".equals(result)
                     ? "Bài bạn gửi cho quán " + venue.name()
                             + " không có thông tin mới so với dữ liệu đang hiển thị, nên không cần xác nhận gì thêm."
-                    : "Hệ thống không tìm thấy bảng giá hay sự kiện trong bài bạn gửi cho quán " + venue.name()
+                    : "Hệ thống không tìm thấy bảng giá, giờ mở cửa hay sự kiện trong bài bạn gửi cho quán " + venue.name()
                             + ". Nếu bài có bảng giá, hãy gửi kèm ảnh rõ hơn.";
             notifier.notify(venue.ownerId(), Notifier.OTHER, text, null, "/owner/venues/" + venue.id() + "/submit");
         }
     }
 
-    /** "thay đổi về bảng giá", "2 sự kiện mới", "thay đổi về bảng giá và 1 sự kiện mới". */
-    static String describe(long prices, long events) {
-        String price = prices > 0 ? "thay đổi về bảng giá" : null;
-        String event = events > 0 ? events + " sự kiện mới" : null;
-        return price != null && event != null ? price + " và " + event : price != null ? price : event;
+    /** "thay đổi về bảng giá", "2 sự kiện mới", "thay đổi về bảng giá, giờ mở cửa và 1 sự kiện mới". */
+    static String describe(long prices, long hours, long events) {
+        List<String> parts = new ArrayList<>();
+        if (prices > 0 && hours > 0) {
+            parts.add("thay đổi về bảng giá, giờ mở cửa");
+        } else if (prices > 0) {
+            parts.add("thay đổi về bảng giá");
+        } else if (hours > 0) {
+            parts.add("thay đổi về giờ mở cửa");
+        }
+        if (events > 0) {
+            parts.add(events + " sự kiện mới");
+        }
+        return String.join(" và ", parts);
     }
 }

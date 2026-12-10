@@ -17,6 +17,8 @@ import vn.musicbox.pricing.service.PriceDiff.Decision;
 import vn.musicbox.pricing.service.PriceDiff.Line;
 import vn.musicbox.review.dto.ProposalDtos.SourceBrief;
 import vn.musicbox.review.service.OfficialWriter.EventDraft;
+import vn.musicbox.venue.dto.AdminVenueDtos.VenueForm;
+import vn.musicbox.venue.dto.HourRange;
 
 /** Owner claims, removal requests and the owner portal. */
 public final class OwnerDtos {
@@ -33,11 +35,14 @@ public final class OwnerDtos {
             String reviewNote, OffsetDateTime createdAt, OffsetDateTime reviewedAt) {
     }
 
-    /** Admin queue row (claims and removal requests share it; {@code scope}/{@code reason} only for removals). */
+    /**
+     * Admin queue row (claims and removal requests share it; {@code scope} only for removals, {@code role} only for
+     * claims). {@code userVenues}: venues the requester already owns; {@code evidenceCount}: files attached.
+     */
     public record RequestRow(long id, long venueId, String venueName, String venueSlug, String venueStatus,
             String currentOwnerEmail, long userId, String userEmail, String userName, String userPhone,
-            boolean requesterIsOwner, String scope, String message, boolean hasEvidence, String status,
-            String reviewNote, String reviewerEmail, OffsetDateTime createdAt, OffsetDateTime reviewedAt) {
+            long userVenues, boolean requesterIsOwner, String scope, String message, String role, int evidenceCount,
+            String status, String reviewNote, String reviewerEmail, OffsetDateTime createdAt, OffsetDateTime reviewedAt) {
     }
 
     public record RequestPage(List<RequestRow> items, long pending) {
@@ -62,10 +67,6 @@ public final class OwnerDtos {
             @NotNull @Pattern(regexp = HHMM, message = "Giờ phải có dạng HH:mm") String close) {
     }
 
-    public record OpeningHoursForm(@NotNull Integer venueVersion,
-            @NotNull @Size(max = 28) List<@Valid @NotNull OpeningHourForm> hours) {
-    }
-
     public record RoomTypeForm(Long id,
             @NotBlank(message = "Loại phòng cần tên") @Size(max = 100) String name,
             @NotNull @Min(1) @Max(50) Integer minCapacity,
@@ -78,9 +79,17 @@ public final class OwnerDtos {
             boolean active) {
     }
 
-    public record RoomsForm(@NotNull Integer venueVersion,
-            @NotNull @Size(max = 30) List<@Valid @NotNull RoomTypeForm> roomTypes,
+    public record RoomsPart(@NotNull @Size(max = 30) List<@Valid @NotNull RoomTypeForm> roomTypes,
             @NotNull @Size(max = 100) List<@Valid @NotNull RoomForm> rooms) {
+    }
+
+    /**
+     * The listing editor's one save: every part is optional (null = unchanged) and all of them are written in one
+     * transaction after one version check. {@code info.dataVersion} is ignored.
+     */
+    public record ListingForm(@NotNull Integer venueVersion, @Valid VenueForm info, Boolean onlineBooking,
+            @Size(max = 28) List<@Valid @NotNull OpeningHourForm> hours, @Valid RoomsPart rooms,
+            PriceDraft priceList) {
     }
 
     public record RoomTypeView(long id, String name, int minCapacity, int maxCapacity, boolean inUse) {
@@ -89,16 +98,11 @@ public final class OwnerDtos {
     public record RoomView(long id, String name, String roomType, boolean active, boolean hasBookings) {
     }
 
-    public record HourView(int weekday, String open, String close) {
-    }
-
     /** Everything the portal edits except basic info (which uses the admin venue form). */
-    public record OwnerVenueData(long id, String slug, String name, int dataVersion, List<HourView> openingHours,
+    public record OwnerVenueData(long id, String slug, String name, int dataVersion, boolean onlineBooking,
+            List<HourRange> openingHours,
             List<RoomTypeView> roomTypes, List<RoomView> rooms, PriceDraft priceList, String priceOrigin,
             LocalDate priceConfirmedAt, long awaitingConfirmation) {
-    }
-
-    public record PriceListForm(@NotNull Integer venueVersion, @NotNull PriceDraft draft) {
     }
 
     // ------------------------------------------------------------ owner confirmation
@@ -114,13 +118,25 @@ public final class OwnerDtos {
     public record ConfirmDetail(long id, String type, String status, long venueId, String venueName, int venueVersion,
             boolean stale, OffsetDateTime createdAt, OffsetDateTime escalatesAt, SourceBrief source,
             List<Line> lines, PriceDraft currentPrice, PriceDraft proposedPrice, JsonNode event,
-            List<String> problems) {
+            List<HourRange> currentHours, List<HourRange> proposedHours, List<String> problems) {
     }
 
-    /** Price lists: one decision per line. Events: {@code event} is the (possibly edited) event to publish. */
+    /**
+     * Price lists: one decision per line. Events: {@code event} is the (possibly edited) event to publish.
+     * Opening hours: the proposed week is applied as a whole.
+     */
     public record ConfirmRequest(@NotNull Integer venueVersion, List<Decision> decisions, EventDraft event) {
     }
 
     public record ConfirmResult(long id, String status, int accepted, int total) {
+    }
+
+    /**
+     * A venue on the owner home page. {@code awaiting}: changes from the owner's posts waiting for confirmation;
+     * {@code todayBookings}: online and walk-in bookings starting today; {@code pendingBookings}: online bookings
+     * waiting for the venue to confirm.
+     */
+    public record OwnedVenue(long id, String name, String slug, String status, String address, long awaiting,
+            long todayBookings, long pendingBookings, long activeRooms, long totalRooms, String avatarUrl) {
     }
 }

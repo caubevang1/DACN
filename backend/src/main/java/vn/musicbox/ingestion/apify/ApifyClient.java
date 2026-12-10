@@ -11,6 +11,9 @@ public interface ApifyClient {
     /** Posts of the page newer than {@code since}, newest first, at most {@code limit}. */
     List<Post> posts(String pageUrl, OffsetDateTime since, int limit);
 
+    /** Profile picture URL of the page (CDN, about 200x200, short-lived), null when it has none. */
+    String pageAvatarUrl(String pageUrl);
+
     /** Image bytes of a post (CDN URL from {@link Post#imageUrls()}), at most {@code maxBytes}; null if not readable. */
     byte[] download(String url, int maxBytes);
 

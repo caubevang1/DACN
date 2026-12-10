@@ -64,7 +64,7 @@ public class TelegramBotApi implements TelegramApi {
         for (JsonNode u : result) {
             JsonNode message = u.path("message");
             updates.add(new Update(u.path("update_id").asLong(), message.path("chat").path("id").asLong(),
-                    message.path("text").asString("")));
+                    message.path("from").path("username").asString(null), message.path("text").asString("")));
         }
         return updates;
     }

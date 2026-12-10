@@ -65,9 +65,10 @@ public class AdminSourceController {
         return sources.list(venueId, limit);
     }
 
-    @GetMapping("/api/admin/sources/{id}/file")
-    public ResponseEntity<byte[]> file(@PathVariable long id) {
-        StoredFile file = sources.file(id);
+    /** Image {@code n} (0-based) of a source; without {@code n}, the first. */
+    @GetMapping({"/api/admin/sources/{id}/file", "/api/admin/sources/{id}/file/{n}"})
+    public ResponseEntity<byte[]> file(@PathVariable long id, @PathVariable(required = false) Integer n) {
+        StoredFile file = sources.file(id, n == null ? 0 : n);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(file.contentType() == null ? "image/jpeg" : file.contentType()))
                 .cacheControl(CacheControl.noStore())

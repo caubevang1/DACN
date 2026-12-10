@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { PageContainer } from "@/components/common/PageContainer";
 import OwnerGuard from "@/components/owner/OwnerGuard";
 import OwnerHome from "@/components/owner/OwnerHome";
 
@@ -6,11 +7,10 @@ export const metadata: Metadata = { title: "Quán của tôi · Music Box Hà N�
 
 export default function OwnerPage() {
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-4 py-8 lg:px-6">
-      <h1 className="text-2xl font-bold tracking-tight">Quán của tôi</h1>
+    <PageContainer className="max-w-[1200px]">
       <OwnerGuard requireOwner={false}>
         <OwnerHome />
       </OwnerGuard>
-    </main>
+    </PageContainer>
   );
 }

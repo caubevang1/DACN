@@ -70,6 +70,8 @@ class OwnerApiTests {
             jdbc.sql("DELETE FROM proposals WHERE venue_id IN (" + ids + ")").update();
             jdbc.sql("DELETE FROM events WHERE venue_id IN (" + ids + ")").update();
             jdbc.sql("DELETE FROM sources WHERE venue_id IN (" + ids + ")").update();
+            jdbc.sql("DELETE FROM bookings WHERE room_id IN (SELECT id FROM rooms WHERE venue_id IN (" + ids + "))")
+                    .update();
             jdbc.sql("DELETE FROM venues WHERE id IN (" + ids + ")").update();
         }
         jdbc.sql("DELETE FROM jobs WHERE type IN ('send_notification', 'read_post')").update();
@@ -108,7 +110,8 @@ class OwnerApiTests {
         mvc.perform(as(a, get("/api/admin/claims"))).andExpect(status().isForbidden());
         mvc.perform(auth(get("/api/admin/claims")))
                 .andExpect(jsonPath("$.items[?(@.id == " + claimA + ")].message").value(hasItem("Giấy đăng ký kinh doanh đính kèm")))
-                .andExpect(jsonPath("$.items[?(@.id == " + claimB + ")].userEmail").value(hasItem(b.email)));
+                .andExpect(jsonPath("$.items[?(@.id == " + claimB + ")].userEmail").value(hasItem(b.email)))
+                .andExpect(jsonPath("$.items[?(@.id == " + claimA + ")].userVenues").value(hasItem(0)));
         mvc.perform(auth(get("/api/admin/claims/" + claimA + "/evidence")))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("application/pdf"))
@@ -126,6 +129,8 @@ class OwnerApiTests {
                 .query(Long.class).single()).isEqualTo(2);
         assertThat(auditCount("CLAIM_APPROVED", claimA)).isEqualTo(1);
 
+        mvc.perform(auth(get("/api/admin/claims?status=APPROVED")))
+                .andExpect(jsonPath("$.items[?(@.id == " + claimA + ")].userVenues").value(hasItem(1)));
         mvc.perform(as(a, get("/api/me"))).andExpect(jsonPath("$.owner").value(true));
         mvc.perform(as(a, get("/api/owner/venues"))).andExpect(jsonPath("$[*].id").value(hasItem((int) v.id)));
         mvc.perform(get("/api/venues/" + v.slug)).andExpect(jsonPath("$.hasOwner").value(true));
@@ -153,7 +158,69 @@ class OwnerApiTests {
                 .isEmpty();
     }
 
+    @Test
+    void claimsAreApprovedAndRejectedInBulk() throws Exception {
+        TestVenue v = venue(null);
+        TestVenue other = venue(null);
+        User a = user();
+        User b = user();
+        User c = user();
+        long claimA = claim(a, v);
+        long claimB = claim(b, v);
+        long claimC = claim(c, other);
+
+        // B loses to A on the same venue: rejected by A's approval, then skipped
+        mvc.perform(auth(json(post("/api/admin/claims/bulk-approve"), "{\"ids\": [%d, %d]}".formatted(claimA, claimB))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.done").value(1))
+                .andExpect(jsonPath("$.skipped[0].id").value(claimB))
+                .andExpect(jsonPath("$.skipped[0].reason", containsString("đã được xử lý")));
+        assertThat(jdbc.sql("SELECT owner_id FROM venues WHERE id = ?").param(v.id).query(Long.class).single())
+                .isEqualTo(a.id);
+
+        mvc.perform(auth(json(post("/api/admin/claims/bulk-reject"), "{\"ids\": [%d]}".formatted(claimC))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(json(post("/api/admin/claims/bulk-reject"), """
+                {"ids": [%d], "note": "Ảnh không rõ"}""".formatted(claimC))))
+                .andExpect(jsonPath("$.done").value(1));
+        assertThat(notifications(c.id)).singleElement().asString().contains("Ảnh không rõ");
+    }
+
+    private long claim(User user, TestVenue v) throws Exception {
+        return created(mvc.perform(as(user, multipart("/api/venues/" + v.id + "/claims")
+                        .file(new MockMultipartFile("file", "anh.png", "image/png", PNG))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    }
+
     // ---------------------------------------------------------------- removal requests
+
+    @Test
+    void removalRequestsAreResolvedInBulk() throws Exception {
+        User owner = user();
+        TestVenue v = venue(owner.id);
+        TestVenue w = venue(owner.id);
+        long hide = removal(owner, v, "VENUE");
+        long hideToo = removal(owner, w, "VENUE");
+
+        mvc.perform(auth(json(post("/api/admin/removals/bulk-resolve"), """
+                {"ids": [%d, %d], "action": "REJECTED"}""".formatted(hide, hideToo))))
+                .andExpect(status().isBadRequest());
+        mvc.perform(auth(json(post("/api/admin/removals/bulk-resolve"), """
+                {"ids": [%d], "action": "REJECTED", "note": "Quán vẫn mở"}""".formatted(hideToo))))
+                .andExpect(jsonPath("$.done").value(1));
+        mvc.perform(auth(json(post("/api/admin/removals/bulk-resolve"), """
+                {"ids": [%d, %d], "action": "DONE"}""".formatted(hide, hideToo))))
+                .andExpect(jsonPath("$.done").value(1))
+                .andExpect(jsonPath("$.skipped[0].id").value(hideToo));
+        assertThat(jdbc.sql("SELECT status FROM venues WHERE id IN (?, ?) ORDER BY id").params(v.id, w.id)
+                .query(String.class).list()).containsExactly("HIDDEN", "ACTIVE");
+    }
+
+    private long removal(User user, TestVenue v, String scope) throws Exception {
+        return created(mvc.perform(as(user, multipart("/api/venues/" + v.id + "/removal-requests")
+                        .param("scope", scope).param("reason", "Quán đã đóng cửa")))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+    }
 
     @Test
     void removalRequestsNeedEvidenceUnlessFromTheOwnerAndAreAppliedByAdmin() throws Exception {
@@ -178,7 +245,8 @@ class OwnerApiTests {
 
         mvc.perform(auth(get("/api/admin/removals")))
                 .andExpect(jsonPath("$.items[?(@.id == " + byOwner + ")].requesterIsOwner").value(hasItem(true)))
-                .andExpect(jsonPath("$.items[?(@.id == " + byStranger + ")].hasEvidence").value(hasItem(true)));
+                .andExpect(jsonPath("$.items[?(@.id == " + byStranger + ")].evidenceCount").value(hasItem(1)))
+                .andExpect(jsonPath("$.items[?(@.id == " + byOwner + ")].evidenceCount").value(hasItem(0)));
         mvc.perform(auth(json(post("/api/admin/removals/" + byOwner + "/resolve"), "{\"action\": \"DONE\"}")))
                 .andExpect(status().isNoContent());
         assertThat(jdbc.sql("SELECT title FROM events WHERE venue_id = ?").param(v.id).query(String.class).list())
@@ -207,17 +275,19 @@ class OwnerApiTests {
         String info = mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/info")))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         int version = JsonPath.read(info, "$.dataVersion");
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/info"), """
-                {"name": "Quán Mới Tên", "address": "2 Phố Thử, Hà Nội", "ward": "Cầu Giấy", "lat": 21.02, "lng": 105.78,
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "info": {
+                 "name": "Quán Mới Tên", "address": "2 Phố Thử, Hà Nội", "ward": "Cầu Giấy", "lat": 21.02, "lng": 105.78,
                  "phone": "0912345678", "status": "CLOSED", "chainSlug": null, "fanpageUrl": "https://facebook.com/gia",
-                 "minBookingMinutes": 90, "dataVersion": %d}""".formatted(version))))
+                 "minBookingMinutes": 90}}""".formatted(version))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("Quán Mới Tên"))
+                .andExpect(jsonPath("$.name").value("Quán Mới Tên"));
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/info")))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.fanpageUrl").doesNotExist())
                 .andExpect(jsonPath("$.minBookingMinutes").value(90));
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/info"), """
-                {"name": "Lại", "dataVersion": %d}""".formatted(version))))
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "info": {"name": "Lại"}}""".formatted(version))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("VENUE_VERSION_CONFLICT"));
     }
@@ -226,23 +296,23 @@ class OwnerApiTests {
     void openingHoursAllowOvernightAnd24HoursButNoOverlap() throws Exception {
         User owner = user();
         TestVenue v = venue(owner.id);
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/opening-hours"), """
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
                 {"venueVersion": %d, "hours": [{"weekday": 1, "open": "18:00", "close": "02:00"},
                                                {"weekday": 2, "open": "01:00", "close": "10:00"}]}""".formatted(version(v)))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("OPENING_HOURS_INVALID"))
                 .andExpect(jsonPath("$.problems[0]").value(containsString("chồng")));
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/opening-hours"), """
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
                 {"venueVersion": %d, "hours": [{"weekday": 7, "open": "20:00", "close": "03:00"},
                                                {"weekday": 1, "open": "02:00", "close": "12:00"}]}""".formatted(version(v)))))
                 .andExpect(jsonPath("$.code").value("OPENING_HOURS_INVALID"));
 
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/opening-hours"), """
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
                 {"venueVersion": %d, "hours": [{"weekday": 5, "open": "18:00", "close": "02:00"},
                                                {"weekday": 6, "open": "02:00", "close": "02:00"},
                                                {"weekday": 7, "open": "00:00", "close": "00:00"}]}""".formatted(version(v)))))
                 .andExpect(jsonPath("$.code").value("OPENING_HOURS_INVALID"));
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/opening-hours"), """
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
                 {"venueVersion": %d, "hours": [{"weekday": 5, "open": "18:00", "close": "02:00"},
                                                {"weekday": 6, "open": "09:00", "close": "23:00"},
                                                {"weekday": 7, "open": "00:00", "close": "00:00"}]}""".formatted(version(v)))))
@@ -260,12 +330,12 @@ class OwnerApiTests {
         String data = mvc.perform(as(owner, get("/api/owner/venues/" + v.id))).andReturn().getResponse().getContentAsString();
         int smallId = JsonPath.read(data, "$.roomTypes[0].id");
 
-        String saved = mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/rooms"), """
-                {"venueVersion": %d,
+        String saved = mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "rooms": {
                  "roomTypes": [{"id": %d, "name": "Phòng nhỏ", "minCapacity": 1, "maxCapacity": 4},
                                {"name": "Phòng lớn", "minCapacity": 6, "maxCapacity": 12}],
                  "rooms": [{"name": "P1", "roomType": "Phòng nhỏ", "active": true},
-                           {"name": "P2", "roomType": "phong lon", "active": true}]}""".formatted(version(v), smallId))))
+                           {"name": "P2", "roomType": "phong lon", "active": true}]}}""".formatted(version(v), smallId))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.rooms", hasSize(2)))
                 .andReturn().getResponse().getContentAsString();
@@ -273,16 +343,16 @@ class OwnerApiTests {
         int p2 = JsonPath.<List<Integer>>read(saved, "$.rooms[?(@.name == 'P2')].id").getFirst();
 
         // Phòng nhỏ has price rules: cannot be removed
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/rooms"), """
-                {"venueVersion": %d, "roomTypes": [{"name": "Phòng lớn", "minCapacity": 6, "maxCapacity": 12}],
-                 "rooms": []}""".formatted(version(v)))))
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "rooms": {"roomTypes": [{"name": "Phòng lớn", "minCapacity": 6, "maxCapacity": 12}],
+                 "rooms": []}}""".formatted(version(v)))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ROOM_TYPE_IN_USE"));
         // swap names, drop P2 and the big room type
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/rooms"), """
-                {"venueVersion": %d,
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "rooms": {
                  "roomTypes": [{"id": %d, "name": "Phòng nhỏ", "minCapacity": 1, "maxCapacity": 4}],
-                 "rooms": [{"id": %d, "name": "Phòng A", "roomType": "Phòng nhỏ", "active": false}]}"""
+                 "rooms": [{"id": %d, "name": "Phòng A", "roomType": "Phòng nhỏ", "active": false}]}}"""
                 .formatted(version(v), smallId, p1))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.roomTypes", hasSize(1)))
@@ -295,15 +365,15 @@ class OwnerApiTests {
     void ownerPriceListIsPublishedImmediatelyWithOriginOwner() throws Exception {
         User owner = user();
         TestVenue v = venue(owner.id);
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/price-list"), """
-                {"venueVersion": %d, "draft": {"roomTypes": [], "rules": [
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "priceList": {"roomTypes": [], "rules": [
                   {"roomType": "Phòng nhỏ", "days": [1,2,3,4,5,6,7], "start": "09:00", "end": "23:00", "pricePerHour": 50000},
                   {"roomType": "Phòng nhỏ", "days": [6], "start": "20:00", "end": "23:30", "pricePerHour": 70000}]}}"""
                 .formatted(version(v)))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("PRICE_DRAFT_INVALID"));
-        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id + "/price-list"), """
-                {"venueVersion": %d, "draft": {"roomTypes": [], "rules": [
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), """
+                {"venueVersion": %d, "priceList": {"roomTypes": [], "rules": [
                   {"roomType": "Phòng nhỏ", "days": [1,2,3,4,5,6,7], "start": "09:00", "end": "23:00", "pricePerHour": 50000}]}}"""
                 .formatted(version(v)))))
                 .andExpect(status().isOk())
@@ -459,6 +529,162 @@ class OwnerApiTests {
         mvc.perform(as(b, get("/api/me/notifications"))).andExpect(jsonPath("$.unread").value(1));
     }
 
+    // ---------------------------------------------------------------- owner portal (redesign)
+
+    @Test
+    void claimCarriesRoleAndUpToFiveEvidenceFiles() throws Exception {
+        User claimant = user();
+        TestVenue v = venue(null);
+        mvc.perform(as(claimant, multipart("/api/venues/" + v.id + "/claims")
+                        .file(new MockMultipartFile("file", "a.png", "image/png", PNG)).param("role", "OTHER")))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLAIM_MESSAGE_REQUIRED"));
+        mvc.perform(as(claimant, multipart("/api/venues/" + v.id + "/claims")
+                        .file(new MockMultipartFile("file", "a.png", "image/png", PNG)).param("role", "BOSS")))
+                .andExpect(jsonPath("$.code").value("CLAIM_ROLE_INVALID"));
+        var tooMany = multipart("/api/venues/" + v.id + "/claims");
+        for (int i = 0; i < 6; i++) {
+            tooMany.file(new MockMultipartFile("file", "a" + i + ".png", "image/png", PNG));
+        }
+        mvc.perform(as(claimant, tooMany)).andExpect(jsonPath("$.code").value("EVIDENCE_TOO_MANY"));
+
+        long id = created(mvc.perform(as(claimant, multipart("/api/venues/" + v.id + "/claims")
+                        .file(new MockMultipartFile("file", "giay-phep.pdf", "application/pdf", PDF))
+                        .file(new MockMultipartFile("file", "fanpage.png", "image/png", PNG))
+                        .param("role", "MANAGER").param("message", "Quản lý cơ sở")))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        mvc.perform(auth(get("/api/admin/claims")))
+                .andExpect(jsonPath("$.items[?(@.id == " + id + ")].role").value(hasItem("MANAGER")))
+                .andExpect(jsonPath("$.items[?(@.id == " + id + ")].evidenceCount").value(hasItem(2)));
+        mvc.perform(auth(get("/api/admin/claims/" + id + "/evidence/0"))).andExpect(content().bytes(PDF));
+        mvc.perform(auth(get("/api/admin/claims/" + id + "/evidence/1"))).andExpect(content().bytes(PNG));
+        mvc.perform(auth(get("/api/admin/claims/" + id + "/evidence/2"))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void listingSaveWritesEveryPartAfterOneVersionCheck() throws Exception {
+        User owner = user();
+        TestVenue v = venue(owner.id);
+        int version = version(v);
+        long small = jdbc.sql("SELECT id FROM room_types WHERE venue_id = ?").param(v.id).query(Long.class).single();
+        String body = """
+                {"venueVersion": %d,
+                 "info": {"name": "Quán Gộp", "address": "3 Phố Thử, Hà Nội", "ward": "Cầu Giấy", "lat": 21.02,
+                          "lng": 105.78, "phone": "0912345678", "minBookingMinutes": 60},
+                 "onlineBooking": false,
+                 "hours": [{"weekday": 1, "open": "09:00", "close": "02:00"}],
+                 "rooms": {"roomTypes": [{"id": %d, "name": "Phòng nhỏ", "minCapacity": 1, "maxCapacity": 4},
+                                         {"name": "Phòng VIP", "minCapacity": 6, "maxCapacity": 12}],
+                           "rooms": [{"name": "VIP 1", "roomType": "Phòng VIP", "active": true}]},
+                 "priceList": {"roomTypes": [], "rules": [
+                   {"roomType": "Phòng nhỏ", "days": [1,2,3,4,5,6,7], "start": "09:00", "end": "23:00", "pricePerHour": 50000},
+                   {"roomType": "Phòng VIP", "days": [1,2,3,4,5,6,7], "start": "09:00", "end": "23:00", "pricePerHour": 150000}]}}""";
+
+        // a bad part rejects the whole save
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), body.formatted(version, small)
+                        .replace("\"close\": \"02:00\"", "\"close\": \"09:00\""))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OPENING_HOURS_INVALID"));
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), body.formatted(version, small)
+                        .replace("\"pricePerHour\": 150000", "\"pricePerHour\": -1"))))
+                .andExpect(status().isBadRequest());
+        assertThat(version(v)).isEqualTo(version);
+        assertThat(jdbc.sql("SELECT name FROM venues WHERE id = ?").param(v.id).query(String.class).single())
+                .isEqualTo("Quán " + v.slug);
+
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), body.formatted(version, small))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Quán Gộp"))
+                .andExpect(jsonPath("$.onlineBooking").value(false))
+                .andExpect(jsonPath("$.openingHours", hasSize(1)))
+                .andExpect(jsonPath("$.rooms[0].name").value("VIP 1"))
+                .andExpect(jsonPath("$.priceOrigin").value("OWNER"));
+        mvc.perform(as(owner, json(put("/api/owner/venues/" + v.id), body.formatted(version, small))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VENUE_VERSION_CONFLICT"));
+        mvc.perform(get("/api/venues/" + v.slug))
+                .andExpect(jsonPath("$.hasOwner").value(true))
+                .andExpect(jsonPath("$.onlineBooking").value(false));
+        mvc.perform(get("/api/venues/" + v.slug + "/availability").param("date", "2026-12-14"))
+                .andExpect(jsonPath("$.bookable").value(false))
+                .andExpect(jsonPath("$.reason").value(containsString("tạm ngừng")));
+        assertThat(auditCount("ONLINE_BOOKING_UPDATED", v.id)).isEqualTo(1);
+        assertThat(auditCount("OPENING_HOURS_UPDATED", v.id)).isEqualTo(1);
+        assertThat(auditCount("ROOMS_UPDATED", v.id)).isEqualTo(1);
+        assertThat(auditCount("PRICE_LIST_PUBLISHED", v.id)).isEqualTo(1);
+    }
+
+    @Test
+    void ownerPostCarriesUpToFiveImages() throws Exception {
+        User owner = user();
+        TestVenue v = venue(owner.id);
+        byte[] second = { (byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 14 };
+        String res = mvc.perform(as(owner, multipart("/api/owner/venues/" + v.id + "/sources")
+                        .file(new MockMultipartFile("file", "1.png", "image/png", PNG))
+                        .file(new MockMultipartFile("file", "2.png", "image/png", second))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long source = ((Number) JsonPath.read(res, "$.sourceId")).longValue();
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/sources")))
+                .andExpect(jsonPath("$.items[0].fileCount").value(2));
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/sources/" + source + "/file/1")))
+                .andExpect(content().bytes(second));
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/sources/" + source + "/file/2")))
+                .andExpect(status().isNotFound());
+        var tooMany = multipart("/api/owner/venues/" + v.id + "/sources");
+        for (int i = 0; i < 6; i++) {
+            tooMany.file(new MockMultipartFile("file", i + ".png", "image/png", PNG));
+        }
+        mvc.perform(as(owner, tooMany)).andExpect(jsonPath("$.code").value("POST_TOO_MANY_IMAGES"));
+    }
+
+    @Test
+    void openingHoursProposalIsComparedAndAppliedWhenConfirmed() throws Exception {
+        User owner = user();
+        TestVenue v = venue(owner.id);
+        jdbc.sql("INSERT INTO opening_hours (venue_id, weekday, open_time, close_time) VALUES (?, 1, '10:00', '22:00')")
+                .param(v.id).update();
+        long source = ownerSource(v.id);
+        long proposal = awaiting(v.id, source, "OPENING_HOURS", """
+                {"hours": [{"weekday": 1, "open": "09:00", "close": "02:00"},
+                           {"weekday": 2, "open": "09:00", "close": "02:00"}], "effectiveFrom": null}""", version(v));
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/proposals")))
+                .andExpect(jsonPath("$[0].summary").value("Giờ mở cửa mới"));
+        mvc.perform(as(owner, get("/api/owner/venues/" + v.id + "/proposals/" + proposal)))
+                .andExpect(jsonPath("$.type").value("OPENING_HOURS"))
+                .andExpect(jsonPath("$.currentHours", hasSize(1)))
+                .andExpect(jsonPath("$.currentHours[0].open").value("10:00"))
+                .andExpect(jsonPath("$.proposedHours", hasSize(2)))
+                .andExpect(jsonPath("$.problems", hasSize(0)));
+        mvc.perform(as(owner, json(post("/api/owner/venues/" + v.id + "/proposals/" + proposal + "/confirm"),
+                        "{\"venueVersion\": %d}".formatted(version(v)))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("APPROVED"));
+        mvc.perform(get("/api/venues/" + v.slug))
+                .andExpect(jsonPath("$.openingHours", hasSize(2)))
+                .andExpect(jsonPath("$.openingHours[0].overnight").value(true));
+    }
+
+    @Test
+    void adminApprovesAnOpeningHoursProposalButNotAnInvalidOne() throws Exception {
+        TestVenue v = venue(null);
+        long bad = pending(v.id, "OPENING_HOURS", """
+                {"hours": [{"weekday": 1, "open": "18:00", "close": "04:00"},
+                           {"weekday": 2, "open": "03:00", "close": "10:00"}]}""", version(v));
+        mvc.perform(auth(get("/api/admin/proposals/" + bad)))
+                .andExpect(jsonPath("$.problems[0]").value(containsString("chồng")))
+                .andExpect(jsonPath("$.current.hours", hasSize(0)));
+        mvc.perform(auth(json(post("/api/admin/proposals/bulk-approve"), "{\"ids\": [%d]}".formatted(bad))))
+                .andExpect(jsonPath("$.done").value(0))
+                .andExpect(jsonPath("$.skipped[0].reason").value(containsString("Giờ mở cửa có lỗi")));
+        long good = pending(v.id, "OPENING_HOURS", """
+                {"hours": [{"weekday": 6, "open": "00:00", "close": "00:00"}]}""", version(v));
+        mvc.perform(auth(json(post("/api/admin/proposals/" + good + "/approve"),
+                        "{\"venueVersion\": %d}".formatted(version(v)))))
+                .andExpect(status().isOk());
+        assertThat(jdbc.sql("SELECT count(*) FROM opening_hours WHERE venue_id = ?").param(v.id).query(Long.class)
+                .single()).isEqualTo(1);
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private record User(long id, String email, String token) {
@@ -508,6 +734,15 @@ class OwnerApiTests {
                                        input_hash, base_version, status)
                 VALUES (?, ?, ?, CAST(? AS jsonb), 0.9, 'fake-model', 'test-v1', ?, ?, 'AWAITING_OWNER') RETURNING id""")
                 .params(sourceId, venueId, type, content, UUID.randomUUID().toString(), baseVersion)
+                .query(Long.class).single();
+    }
+
+    private long pending(long venueId, String type, String content, int baseVersion) {
+        return jdbc.sql("""
+                INSERT INTO proposals (venue_id, target_type, content, confidence, model, prompt_version, input_hash,
+                                       base_version)
+                VALUES (?, ?, CAST(? AS jsonb), 0.9, 'fake-model', 'test-v1', ?, ?) RETURNING id""")
+                .params(venueId, type, content, UUID.randomUUID().toString(), baseVersion)
                 .query(Long.class).single();
     }
 

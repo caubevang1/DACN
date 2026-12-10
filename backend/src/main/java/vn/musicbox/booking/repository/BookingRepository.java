@@ -13,9 +13,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+
+import vn.musicbox.venue.repository.VenueAvatarRepository;
 
 import vn.musicbox.booking.service.BookingGrid.Hours;
 import vn.musicbox.booking.service.BookingGrid.Room;
@@ -31,15 +34,18 @@ public class BookingRepository {
 
     private static final String SELECT = """
             SELECT b.id, b.room_id, r.name AS room_name, t.name AS room_type, v.id AS venue_id, v.name AS venue_name,
-                   v.slug AS venue_slug, v.owner_id, b.user_id, u.display_name AS customer_name, b.kind,
+                   v.slug AS venue_slug, v.phone AS venue_phone,
+                   coalesce(v.address_norm, v.address_raw) AS venue_address, v.owner_id, b.user_id, u.display_name AS customer_name, b.kind,
                    lower(b.period) AS start_at, upper(b.period) AS end_at, b.status, b.cancel_reason, b.expires_at,
-                   b.price_total, b.price_detail::text AS price_detail, b.price_list_id, b.contact_phone, b.created_at
+                   b.price_total, b.price_detail::text AS price_detail, b.price_list_id, b.contact_phone, b.created_at,
+                   b.request_id, b.party_size, b.cancel_note, b.checked_in_at, %s AS avatar_key
             FROM bookings b
             JOIN rooms r ON r.id = b.room_id
             JOIN room_types t ON t.id = r.room_type_id
             JOIN venues v ON v.id = r.venue_id
+            LEFT JOIN venue_pages vp ON vp.venue_id = v.id
             LEFT JOIN users u ON u.id = b.user_id
-            """;
+            """.formatted(VenueAvatarRepository.SHOWN_KEY);
 
     private final JdbcClient jdbc;
 
@@ -47,13 +53,21 @@ public class BookingRepository {
         this.jdbc = jdbc;
     }
 
-    public record VenueHead(long id, String name, String slug, String status, Long ownerId, int minBookingMinutes) {
+    /** {@code acceptsOnline}: the owner's switch for online bookings. */
+    public record VenueHead(long id, String name, String slug, String status, Long ownerId, int minBookingMinutes,
+            boolean acceptsOnline) {
     }
 
     public record BookingRow(long id, long roomId, String roomName, String roomType, long venueId, String venueName,
-            String venueSlug, Long ownerId, Long userId, String customerName, String kind, OffsetDateTime start,
+            String venueSlug, String venuePhone, String venueAddress, Long ownerId, Long userId, String customerName, String kind, OffsetDateTime start,
             OffsetDateTime end, String status, String cancelReason, OffsetDateTime expiresAt, Integer priceTotal,
-            String priceDetail, Long priceListId, String contactPhone, OffsetDateTime createdAt) {
+            String priceDetail, Long priceListId, String contactPhone, OffsetDateTime createdAt, UUID requestId,
+            Integer partySize, String cancelNote, OffsetDateTime checkedInAt, String avatarKey) {
+
+        /** The request this booking belongs to; a booking without one is a request of its own. */
+        public String requestKey() {
+            return requestId != null ? requestId.toString() : "booking:" + id;
+        }
     }
 
     public record ActiveRules(long priceListId, Map<Long, List<Rule>> byRoomType) {
@@ -61,7 +75,7 @@ public class BookingRepository {
 
     public record NewBooking(long roomId, Long userId, String kind, OffsetDateTime start, OffsetDateTime end,
             String status, OffsetDateTime expiresAt, Integer priceTotal, String priceDetail, Long priceListId,
-            String contactPhone, OffsetDateTime createdAt) {
+            String contactPhone, OffsetDateTime createdAt, UUID requestId, Integer partySize) {
     }
 
     // ---------------------------------------------------------------- venue data
@@ -79,10 +93,12 @@ public class BookingRepository {
     }
 
     private Optional<VenueHead> venue(String where, Object param) {
-        return jdbc.sql("SELECT id, name, slug, status, owner_id, min_booking_minutes FROM venues WHERE " + where)
+        return jdbc.sql("SELECT id, name, slug, status, owner_id, min_booking_minutes, accepts_online_booking"
+                + " FROM venues WHERE " + where)
                 .param(param)
                 .query((rs, i) -> new VenueHead(rs.getLong("id"), rs.getString("name"), rs.getString("slug"),
-                        rs.getString("status"), rs.getObject("owner_id", Long.class), rs.getInt("min_booking_minutes")))
+                        rs.getString("status"), rs.getObject("owner_id", Long.class), rs.getInt("min_booking_minutes"),
+                        rs.getBoolean("accepts_online_booking")))
                 .optional();
     }
 
@@ -170,6 +186,23 @@ public class BookingRepository {
         return find(id);
     }
 
+    /** Online and walk-in bookings of the owner's venues starting in [from, to) that hold their room at {@code now}. */
+    public List<BookingRow> ofOwner(long ownerId, OffsetDateTime from, OffsetDateTime to, OffsetDateTime now) {
+        return jdbc.sql(SELECT + """
+                WHERE v.owner_id = :owner AND b.kind <> 'BLOCK' AND lower(b.period) >= :from AND lower(b.period) < :to
+                  AND """ + HOLDING + """
+
+                ORDER BY lower(b.period), v.name, r.name, b.id
+                """)
+                .param("owner", ownerId).param("from", from).param("to", to).param("now", now)
+                .query(BookingRepository::row)
+                .list();
+    }
+
+    public void checkIn(long id, OffsetDateTime at) {
+        jdbc.sql("UPDATE bookings SET checked_in_at = ? WHERE id = ?").params(at, id).update();
+    }
+
     public List<BookingRow> ofUser(long userId, int limit) {
         return jdbc.sql(SELECT + " WHERE b.user_id = ? ORDER BY lower(b.period) DESC, b.id DESC LIMIT ?")
                 .params(userId, limit).query(BookingRepository::row).list();
@@ -185,25 +218,44 @@ public class BookingRepository {
                 .orElse(null);
     }
 
-    public long pendingCount(long userId, OffsetDateTime now) {
+    /** Pending requests of a user; the bookings of one request count once. */
+    public long pendingRequests(long userId, OffsetDateTime now) {
         return jdbc.sql("""
-                SELECT count(*) FROM bookings WHERE user_id = ? AND status = 'PENDING' AND expires_at > ?
+                SELECT count(DISTINCT coalesce(request_id::text, id::text)) FROM bookings
+                WHERE user_id = ? AND status = 'PENDING' AND expires_at > ?
                 """).params(userId, now).query(Long.class).single();
+    }
+
+    /** Locks the bookings of a venue's request, by room order, and returns them. */
+    public List<BookingRow> lockRequest(long venueId, UUID requestId) {
+        List<Long> ids = jdbc.sql("""
+                SELECT b.id FROM bookings b JOIN rooms r ON r.id = b.room_id
+                WHERE b.request_id = ? AND r.venue_id = ?
+                ORDER BY b.id
+                FOR UPDATE OF b
+                """).params(requestId, venueId).query(Long.class).list();
+        return ids.stream().map(id -> find(id).orElseThrow()).toList();
     }
 
     public long insert(NewBooking b) {
         return jdbc.sql("""
                 INSERT INTO bookings (room_id, user_id, kind, period, status, expires_at, price_total, price_detail,
-                                      price_list_id, contact_phone, created_at)
+                                      price_list_id, contact_phone, created_at, request_id, party_size)
                 VALUES (:room, :user, :kind, tstzrange(:from, :to, '[)'), :status, :expires, :total,
-                        CAST(:detail AS jsonb), :list, :phone, :created)
+                        CAST(:detail AS jsonb), :list, :phone, :created, :request, :party)
                 RETURNING id
                 """)
                 .param("room", b.roomId()).param("user", b.userId()).param("kind", b.kind())
                 .param("from", b.start()).param("to", b.end()).param("status", b.status())
                 .param("expires", b.expiresAt()).param("total", b.priceTotal()).param("detail", b.priceDetail())
                 .param("list", b.priceListId()).param("phone", b.contactPhone()).param("created", b.createdAt())
+                .param("request", b.requestId()).param("party", b.partySize())
                 .query(Long.class).single();
+    }
+
+    /** The customer's own words when cancelling. */
+    public void setCancelNote(long id, String note) {
+        jdbc.sql("UPDATE bookings SET cancel_note = ? WHERE id = ?").params(note, id).update();
     }
 
     /** CANCELLED needs a reason; any other status clears it. */
@@ -225,11 +277,15 @@ public class BookingRepository {
     private static BookingRow row(ResultSet rs, int i) throws SQLException {
         return new BookingRow(rs.getLong("id"), rs.getLong("room_id"), rs.getString("room_name"),
                 rs.getString("room_type"), rs.getLong("venue_id"), rs.getString("venue_name"),
-                rs.getString("venue_slug"), rs.getObject("owner_id", Long.class), rs.getObject("user_id", Long.class),
+                rs.getString("venue_slug"), rs.getString("venue_phone"), rs.getString("venue_address"),
+                rs.getObject("owner_id", Long.class), rs.getObject("user_id", Long.class),
                 rs.getString("customer_name"), rs.getString("kind"), rs.getObject("start_at", OffsetDateTime.class),
                 rs.getObject("end_at", OffsetDateTime.class), rs.getString("status"), rs.getString("cancel_reason"),
                 rs.getObject("expires_at", OffsetDateTime.class), rs.getObject("price_total", Integer.class),
                 rs.getString("price_detail"), rs.getObject("price_list_id", Long.class),
-                rs.getString("contact_phone"), rs.getObject("created_at", OffsetDateTime.class));
+                rs.getString("contact_phone"), rs.getObject("created_at", OffsetDateTime.class),
+                rs.getObject("request_id", UUID.class), rs.getObject("party_size", Integer.class),
+                rs.getString("cancel_note"), rs.getObject("checked_in_at", OffsetDateTime.class),
+                rs.getString("avatar_key"));
     }
 }

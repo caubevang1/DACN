@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
@@ -38,7 +39,8 @@ public class JobAdminService {
             OffsetDateTime lockedUntil, String lastError, OffsetDateTime createdAt, String venueName) {
     }
 
-    public record JobCounts(long pending, long running, long failed, long done) {
+    /** {@code doneLast24h}: jobs finished in the last 24 hours. */
+    public record JobCounts(long pending, long running, long failed, long done, long doneLast24h) {
     }
 
     public record JobPage(List<JobView> items, JobCounts counts) {
@@ -71,8 +73,11 @@ public class JobAdminService {
         Map<String, Long> counts = jdbc.sql("SELECT status, count(*) AS n FROM jobs GROUP BY status")
                 .query((rs, i) -> Map.entry(rs.getString("status"), rs.getLong("n")))
                 .list().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+        long recent = jdbc.sql("SELECT count(*) FROM jobs WHERE status = 'DONE' AND finished_at >= ?")
+                .param(OffsetDateTime.now(clock).minusHours(24))
+                .query(Long.class).single();
         return new JobPage(items, new JobCounts(counts.getOrDefault("PENDING", 0L), counts.getOrDefault("RUNNING", 0L),
-                counts.getOrDefault("FAILED", 0L), counts.getOrDefault("DONE", 0L)));
+                counts.getOrDefault("FAILED", 0L), counts.getOrDefault("DONE", 0L), recent));
     }
 
     /** Retries a FAILED job: back to PENDING with attempts reset, and wakes the worker. */
@@ -93,6 +98,27 @@ public class JobAdminService {
         audit.record(actorId, "JOB_RETRIED", "job", id, null, Map.of("type", type));
     }
 
+    public record RetriedJobs(int retried) {
+    }
+
+    /** Retries every FAILED job at once. */
+    @Transactional
+    public RetriedJobs retryAllFailed(long actorId) {
+        List<String> types = jdbc.sql("""
+                UPDATE jobs SET status = 'PENDING', attempts = 0, run_at = :now, locked_until = NULL
+                WHERE status = 'FAILED'
+                RETURNING type
+                """)
+                .param("now", OffsetDateTime.now(clock))
+                .query(String.class)
+                .list();
+        for (String type : new TreeSet<>(types)) {
+            jdbc.sql("SELECT pg_notify('jobs', ?)").param(type).query(String.class).optional();
+        }
+        audit.record(actorId, "JOBS_RETRIED", "job", null, null, Map.of("count", types.size()));
+        return new RetriedJobs(types.size());
+    }
+
     /** Normalizes the address and geocodes one venue. */
     @Transactional
     public long geocodeVenue(long actorId, long venueId) {
@@ -108,6 +134,36 @@ public class JobAdminService {
         long jobId = queue.enqueue(JobTypes.GEOCODE_VENUE, Map.of("venueId", venueId), null).orElseThrow();
         audit.record(actorId, "JOB_CREATED", "job", jobId, null, Map.of("type", JobTypes.GEOCODE_VENUE, "venueId", venueId));
         return jobId;
+    }
+
+    public record GeocodeQueued(int queued, int venues) {
+    }
+
+    /**
+     * Geocodes every venue without coordinates that has an address. Skips merged venues, venues whose geocoding is
+     * already queued and venues with an address proposal still waiting for review.
+     */
+    @Transactional
+    public GeocodeQueued geocodeMissing(long actorId) {
+        List<Long> venues = jdbc.sql("""
+                SELECT v.id FROM venues v
+                WHERE v.location IS NULL AND v.status <> 'MERGED'
+                  AND coalesce(nullif(btrim(v.address_raw), ''), nullif(btrim(v.address_norm), '')) IS NOT NULL
+                  AND NOT EXISTS (SELECT 1 FROM proposals p
+                                  WHERE p.venue_id = v.id AND p.target_type = 'ADDRESS'
+                                    AND p.status IN ('PENDING', 'AWAITING_OWNER'))
+                ORDER BY v.id
+                """).query(Long.class).list();
+        int queued = 0;
+        for (long venueId : venues) {
+            if (!queue.hasOpen(JobTypes.GEOCODE_VENUE, "venueId", venueId)
+                    && queue.enqueue(JobTypes.GEOCODE_VENUE, Map.of("venueId", venueId), null).isPresent()) {
+                queued++;
+            }
+        }
+        audit.record(actorId, "JOBS_CREATED", "job", null, null,
+                Map.of("type", JobTypes.GEOCODE_VENUE, "queued", queued, "venues", venues.size()));
+        return new GeocodeQueued(queued, venues.size());
     }
 
     /** Scans all venues for duplicate pairs. */

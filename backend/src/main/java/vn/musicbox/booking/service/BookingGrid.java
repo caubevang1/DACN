@@ -43,8 +43,11 @@ public final class BookingGrid {
     public record Hold(long roomId, LocalDateTime from, LocalDateTime to) {
     }
 
-    /** {@code status}: FREE, BUSY, CLOSED, PAST when both halves agree, otherwise PARTIAL. */
-    public record Cell(String status, List<String> halves, Integer pricePerHour) {
+    /**
+     * {@code status}: FREE, BUSY, CLOSED, PAST when both halves agree, otherwise PARTIAL. {@code prices}: hourly
+     * price of each half, null where no price rule applies.
+     */
+    public record Cell(String status, List<String> halves, List<Integer> prices) {
     }
 
     public record Row(Room room, List<Cell> cells) {
@@ -80,10 +83,10 @@ public final class BookingGrid {
 
     /**
      * Builds the grid. Halves starting before {@code cutoff} are PAST; a half is CLOSED unless it lies inside an
-     * opening window, BUSY when a hold overlaps it.
+     * opening window, BUSY when a hold overlaps it. With {@code pricedOnly}, a free half without a price is CLOSED.
      */
     public static Grid build(LocalDate date, List<Hours> hours, List<Room> rooms, List<Hold> holds,
-            Map<Long, List<Rule>> rulesByType, LocalDateTime cutoff) {
+            Map<Long, List<Rule>> rulesByType, LocalDateTime cutoff, boolean pricedOnly) {
         List<Window> windows = windows(hours, date);
         if (windows.isEmpty()) {
             return new Grid(List.of(), rooms.stream().map(r -> new Row(r, List.<Cell>of())).toList());
@@ -103,10 +106,16 @@ public final class BookingGrid {
             List<Hold> roomHolds = holds.stream().filter(h -> h.roomId() == room.id()).toList();
             List<Cell> cells = new ArrayList<>(columns.size());
             for (LocalDateTime c : columns) {
-                String a = half(c, windows, roomHolds, cutoff);
-                String b = half(c.plusMinutes(30), windows, roomHolds, cutoff);
-                Integer price = BookingPricer.ruleAt(rules, c).map(Rule::pricePerHour).orElse(null);
-                cells.add(new Cell(a.equals(b) ? a : PARTIAL, List.of(a, b), price));
+                List<String> halves = new ArrayList<>(2);
+                List<Integer> prices = new ArrayList<>(2);
+                for (LocalDateTime start : List.of(c, c.plusMinutes(30))) {
+                    Integer price = BookingPricer.ruleAt(rules, start).map(Rule::pricePerHour).orElse(null);
+                    String status = half(start, windows, roomHolds, cutoff);
+                    halves.add(pricedOnly && price == null && FREE.equals(status) ? CLOSED : status);
+                    prices.add(price);
+                }
+                boolean same = halves.getFirst().equals(halves.getLast());
+                cells.add(new Cell(same ? halves.getFirst() : PARTIAL, halves, prices));
             }
             rows.add(new Row(room, cells));
         }

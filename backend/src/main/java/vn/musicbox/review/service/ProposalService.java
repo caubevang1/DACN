@@ -20,7 +20,12 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.NullNode;
+import vn.musicbox.venue.dto.HourRange;
+import vn.musicbox.venue.dto.OpeningHoursDraft;
+import vn.musicbox.venue.repository.OpeningHoursRepository;
+import vn.musicbox.venue.service.OpeningHoursRules;
 import vn.musicbox.ingestion.geo.GeoMath;
+import vn.musicbox.ingestion.worker.GeocodeVenueHandler;
 import vn.musicbox.pricing.dto.PriceDraft;
 import vn.musicbox.pricing.repository.PriceReadRepository;
 import vn.musicbox.pricing.repository.PriceReadRepository.ActivePrice;
@@ -54,13 +59,15 @@ public class ProposalService {
     private final ProposalRepository repo;
     private final PriceReadRepository prices;
     private final OfficialWriter writer;
+    private final OpeningHoursRepository hours;
     private final AuditService audit;
     private final JsonMapper json;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public ProposalService(ProposalRepository repo, PriceReadRepository prices, OfficialWriter writer,
-            AuditService audit, JsonMapper json, TransactionTemplate tx, Clock clock) {
+            OpeningHoursRepository hours, AuditService audit, JsonMapper json, TransactionTemplate tx, Clock clock) {
+        this.hours = hours;
         this.repo = repo;
         this.prices = prices;
         this.writer = writer;
@@ -78,8 +85,8 @@ public class ProposalService {
     record MergeDraft(Long keepId, Long mergeId) {
     }
 
-    public ProposalPage list(String status, String type, int page, int size) {
-        return repo.page(status, type, page, size);
+    public ProposalPage list(String status, String type, String sort, int page, int size) {
+        return repo.page(status, type, sort, page, size);
     }
 
     public ProposalDetail detail(long id) {
@@ -108,6 +115,11 @@ public class ProposalService {
                 }
                 case "EVENT" -> current = json.valueToTree(
                         Map.of("events", repo.activeEvents(venue.id(), LocalDate.now(clock))));
+                case "OPENING_HOURS" -> {
+                    current = json.valueToTree(Map.of("hours", hours.list(venue.id())));
+                    OpeningHoursDraft draft = parse(p.content(), OpeningHoursDraft.class);
+                    problems = OpeningHoursRules.problems(draft.hours() == null ? List.of() : draft.hours());
+                }
                 case "MERGE" -> {
                     MergeDraft m = parse(p.content(), MergeDraft.class);
                     Map<String, Object> pair = new LinkedHashMap<>();
@@ -120,7 +132,7 @@ public class ProposalService {
             }
             boolean stale = p.baseVersion() != null && p.baseVersion() != venue.dataVersion();
             return new ProposalDetail(p.id(), p.type(), p.status(), p.confidence(), p.model(), p.promptVersion(),
-                    p.baseVersion(), p.createdAt(), p.reviewNote(), p.reviewerEmail(), p.reviewedAt(), venue, source,
+                    p.jobId(), p.baseVersion(), p.createdAt(), p.reviewNote(), p.reviewerEmail(), p.reviewedAt(), venue, source,
                     p.content(), current, problems, guard, stale);
         });
     }
@@ -160,6 +172,11 @@ public class ProposalService {
                     createdId = applyPriceList(p, venue, source, parse(content, PriceDraft.class), after);
                 }
                 case "EVENT" -> createdId = applyEvent(p, venue, parse(content, EventDraft.class), after);
+                case "OPENING_HOURS" -> {
+                    List<HourRange> week = parse(content, OpeningHoursDraft.class).hours();
+                    after.put("before", writer.publishHours(venue.id(), week));
+                    after.put("hours", week);
+                }
                 case "ADDRESS" -> applyAddress(venue, parse(content, AddressDraft.class), after);
                 case "MERGE" -> applyMerge(venue, parse(p.content(), MergeDraft.class), after);
                 default -> throw ApiException.badRequest("PROPOSAL_TYPE_UNSUPPORTED",
@@ -176,6 +193,68 @@ public class ProposalService {
             throw new ApiException(HttpStatus.CONFLICT, "PROPOSAL_AUTO_REJECTED", outcome.autoRejected());
         }
         return outcome.result();
+    }
+
+    /**
+     * Bulk approval: approves the proposal as is when nothing needs a human look. Otherwise it stays pending and
+     * PROPOSAL_NEEDS_REVIEW says why (merge, stale, 30-day rule, price problems, warnings, uncertain address).
+     */
+    public ReviewResult approveIfClean(long actorId, long id) {
+        ProposalDetail d = detail(id);
+        if (!"PENDING".equals(d.status())) {
+            throw ApiException.conflict("PROPOSAL_ALREADY_REVIEWED", "AWAITING_OWNER".equals(d.status())
+                    ? "Đang chờ chủ quán xác nhận" : "Đề xuất này đã được xử lý");
+        }
+        String reason = needsReview(d);
+        if (reason != null) {
+            throw ApiException.conflict("PROPOSAL_NEEDS_REVIEW", reason);
+        }
+        return approve(actorId, id, new ApproveRequest(d.venue().dataVersion(), null));
+    }
+
+    /** Why a proposal should be reviewed one by one, or null. */
+    static String needsReview(ProposalDetail d) {
+        if ("MERGE".equals(d.type())) {
+            return "Gộp quán khó hoàn tác, cần xem từng cặp";
+        }
+        if (d.stale()) {
+            return "Dữ liệu quán đã đổi sau khi tạo đề xuất";
+        }
+        if (d.guard() != null) {
+            return d.guard();
+        }
+        if (!d.problems().isEmpty()) {
+            return ("OPENING_HOURS".equals(d.type()) ? "Giờ mở cửa có lỗi: " : "Bảng giá có lỗi: ")
+                    + d.problems().get(0);
+        }
+        JsonNode warnings = d.content().path("warnings");
+        if (warnings.isArray() && !warnings.isEmpty()) {
+            return "Có cảnh báo: " + warnings.get(0).asString();
+        }
+        if ("ADDRESS".equals(d.type())) {
+            JsonNode c = d.content();
+            if (c.path("approximate").asBoolean(false)) {
+                return "Vị trí gần đúng (không tìm thấy số nhà)";
+            }
+            String declared = d.venue().ward();
+            if (!c.path("wardMatched").asBoolean(false) && declared != null && !declared.isBlank()) {
+                return "Vị trí khác phường đã khai (" + declared + ")";
+            }
+            if (c.path("movedMeters").asDouble(-1) > GeocodeVenueHandler.FAR_MOVE_METERS) {
+                return "Vị trí dịch xa " + Math.round(c.path("movedMeters").asDouble()) + " m so với hiện tại";
+            }
+        }
+        return null;
+    }
+
+    /** Pending proposals of a type (all types when null), highest confidence first. */
+    public List<Long> pendingIds(String type, int limit) {
+        return repo.pendingIds(type, limit);
+    }
+
+    /** Venue name of a proposal, for bulk reports. */
+    public String label(long id) {
+        return repo.find(id, false).flatMap(p -> repo.venue(p.venueId(), false)).map(VenueBrief::name).orElse(null);
     }
 
     public ReviewResult reject(long actorId, long id, String note) {

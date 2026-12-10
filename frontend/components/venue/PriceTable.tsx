@@ -1,12 +1,10 @@
-import type { PriceList } from "@/lib/types/venue";
-import { formatDate, formatDays, formatPrice, formatTimeRange, fromFanpage } from "@/lib/venue/format";
-
-const ORIGIN_LABEL: Record<PriceList["origin"], string> = {
-  AI: "Hệ thống đọc từ nguồn, quản trị viên đã duyệt",
-  OWNER: "Chủ quán đăng",
-  OWNER_CONFIRMED: "Chủ quán xác nhận",
-  ADMIN: "Quản trị viên nhập",
-};
+import { BadgeCheck, ExternalLink, ReceiptText } from "lucide-react";
+import { Notice } from "@/components/common/Notice";
+import type { PriceGroup, PriceList, PriceRule } from "@/lib/types/venue";
+import { priceOrigin } from "@/lib/ui/status";
+import { formatMoney } from "@/lib/types/booking";
+import { formatDate, formatDays, formatTimeRange, fromFanpage } from "@/lib/venue/format";
+import PriceTabs from "./PriceTabs";
 
 const SOURCE_LABEL: Record<string, string> = {
   POST: "Bài đăng fanpage",
@@ -16,83 +14,95 @@ const SOURCE_LABEL: Record<string, string> = {
   ADMIN: "Quản trị viên",
 };
 
-/** Price table by room type, always with source and confirmation date. */
-export default function PriceTable({ priceList }: { priceList: PriceList }) {
+export const capacity = (g: PriceGroup) => `${g.minCapacity === g.maxCapacity ? g.maxCapacity : `${g.minCapacity}–${g.maxCapacity}`} người`;
+
+export function ruleWhen(r: PriceRule): string {
+  return `${formatDays(r.days)} · ${formatTimeRange(r.start, r.end)}${r.end <= r.start ? " (qua đêm)" : ""}`;
+}
+
+export function RulePrice({ rule }: { rule: PriceRule }) {
+  return (
+    <>
+      <b className="font-semibold">{formatMoney(rule.pricePerHour)}</b>
+      <span className="text-muted-foreground">/giờ</span>
+      {rule.unitGuessed && (
+        <span className="ml-1 text-xs font-normal text-warning-foreground" title="Nguồn chỉ ghi số, đơn vị được suy đoán">
+          (đơn vị suy đoán)
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Price section of the venue page: who confirmed it and since when, then the prices of one room type at a time. */
+export default function PriceTable({ priceList }: { priceList: PriceList | null }) {
+  if (!priceList) {
+    return (
+      <section aria-labelledby="price-heading" className="flex flex-col gap-4">
+        <h2 id="price-heading" className="text-[22px] leading-7 font-semibold">
+          Bảng giá
+        </h2>
+        <div className="flex items-center gap-3 rounded-card border border-dashed border-border-soft p-4">
+          <ReceiptText className="size-6 shrink-0 stroke-[1.6] text-muted-foreground" aria-hidden />
+          <div>
+            <p className="font-semibold">Chưa có bảng giá đã xác minh</p>
+            <p className="text-sm text-text-secondary">Gọi quán hoặc xem fanpage để biết giá.</p>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   const { source } = priceList;
   const fanpage = priceList.origin === "AI" && fromFanpage(source?.channel);
+  const origin = fanpage ? "Từ fanpage · chưa được quán xác nhận" : priceOrigin(priceList.origin).label;
+
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span>
-          Xác nhận ngày <strong>{formatDate(priceList.confirmedAt)}</strong>
+    <section aria-labelledby="price-heading" className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 id="price-heading" className="text-[22px] leading-7 font-semibold">
+          Bảng giá
+        </h2>
+        <span className="text-sm text-text-secondary tabular-nums">
+          {origin} · áp dụng từ {formatDate(priceList.effectiveFrom)}
         </span>
-        <span className="text-zinc-400">·</span>
-        {fanpage ? (
-          <span className="rounded-full bg-sky-100 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-950 dark:text-sky-300">
-            Từ fanpage · chưa được quán xác nhận
-          </span>
-        ) : (
-          <span className="text-zinc-600 dark:text-zinc-400">{ORIGIN_LABEL[priceList.origin]}</span>
-        )}
-        {priceList.stale && (
-          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">
-            Có thể đã thay đổi
-          </span>
-        )}
       </div>
 
-      {priceList.groups.map((g) => (
-        <div key={g.roomTypeId} className="overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
-          <div className="flex items-baseline justify-between bg-zinc-50 px-4 py-2 dark:bg-zinc-900">
-            <h3 className="font-semibold">{g.roomType}</h3>
-            <span className="text-sm text-zinc-500">
-              {g.minCapacity === g.maxCapacity ? g.maxCapacity : `${g.minCapacity}–${g.maxCapacity}`} người
-            </span>
-          </div>
-          <table className="w-full text-sm">
-            <thead className="sr-only">
-              <tr>
-                <th>Ngày</th>
-                <th>Khung giờ</th>
-                <th>Giá mỗi giờ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {g.rules.map((r, i) => (
-                <tr key={i} className="border-t border-zinc-100 dark:border-zinc-800">
-                  <td className="px-4 py-2 text-zinc-600 dark:text-zinc-400">{formatDays(r.days)}</td>
-                  <td className="px-4 py-2">
-                    {formatTimeRange(r.start, r.end)}
-                    {r.end <= r.start && <span className="text-zinc-500"> (qua đêm)</span>}
-                  </td>
-                  <td className="px-4 py-2 text-right font-semibold">
-                    {formatPrice(r.pricePerHour)}/giờ
-                    {r.unitGuessed && (
-                      <span className="ml-1 text-xs font-normal text-amber-700" title="Nguồn chỉ ghi số, đơn vị được suy đoán">
-                        (đơn vị suy đoán)
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
+      <PriceTabs
+        groups={priceList.groups.map((g) => ({
+          id: g.roomTypeId,
+          name: g.roomType,
+          capacity: capacity(g),
+          rows: g.rules.map((r, j) => ({ key: j, when: ruleWhen(r), price: <RulePrice rule={r} /> })),
+        }))}
+      />
 
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        Nguồn: {source ? SOURCE_LABEL[source.kind] ?? source.kind : "không rõ"}
+      {priceList.stale && (
+        <Notice tone="warning">
+          Bảng giá áp dụng từ {formatDate(priceList.effectiveFrom)}, đã lâu chưa được cập nhật. Giá thực tế có thể khác, hãy gọi quán để chắc chắn.
+        </Notice>
+      )}
+
+      <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+        <BadgeCheck className="size-3.5" aria-hidden />
+        Nguồn: {source ? (SOURCE_LABEL[source.kind] ?? source.kind) : "không rõ"}
         {source?.postedAt && <> · đăng ngày {formatDate(source.postedAt)}</>}
+        {" · "}xác nhận {formatDate(priceList.confirmedAt)}
         {source?.url && (
           <>
             {" · "}
-            <a href={source.url} target="_blank" rel="noopener noreferrer nofollow" className="underline">
+            <a
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-primary"
+            >
               {fanpage ? "xem bài gốc" : "xem nguồn"}
+              <ExternalLink className="size-3" aria-hidden />
             </a>
           </>
         )}
-        {" · "}áp dụng từ {formatDate(priceList.effectiveFrom)}
       </p>
-    </div>
+    </section>
   );
 }

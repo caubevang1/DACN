@@ -13,6 +13,10 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import vn.musicbox.venue.dto.HourRange;
+import vn.musicbox.venue.dto.OpeningHoursDraft;
+import vn.musicbox.venue.repository.OpeningHoursRepository;
+import vn.musicbox.venue.service.OpeningHoursRules;
 import vn.musicbox.owner.dto.OwnerDtos.AwaitingRow;
 import vn.musicbox.owner.dto.OwnerDtos.ConfirmDetail;
 import vn.musicbox.owner.dto.OwnerDtos.ConfirmRequest;
@@ -48,13 +52,16 @@ public class OwnerConfirmService {
     private final OwnerVenueRepository venues;
     private final PriceReadRepository prices;
     private final OfficialWriter writer;
+    private final OpeningHoursRepository hours;
     private final AuditService audit;
     private final JsonMapper json;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public OwnerConfirmService(ProposalRepository proposals, OwnerVenueRepository venues, PriceReadRepository prices,
-            OfficialWriter writer, AuditService audit, JsonMapper json, TransactionTemplate tx, Clock clock) {
+            OfficialWriter writer, OpeningHoursRepository hours, AuditService audit, JsonMapper json,
+            TransactionTemplate tx, Clock clock) {
+        this.hours = hours;
         this.proposals = proposals;
         this.venues = venues;
         this.prices = prices;
@@ -81,10 +88,16 @@ public class OwnerConfirmService {
                 PriceDraft proposed = parse(p.content(), PriceDraft.class);
                 return new ConfirmDetail(p.id(), p.type(), p.status(), venueId, venue.name(), venue.dataVersion(), stale,
                         p.createdAt(), escalates, source, PriceDiff.lines(current, proposed), current, proposed, null,
-                        writer.problems(venueId, proposed));
+                        null, null, writer.problems(venueId, proposed));
+            }
+            if ("OPENING_HOURS".equals(p.type())) {
+                List<HourRange> proposed = parse(p.content(), OpeningHoursDraft.class).hours();
+                return new ConfirmDetail(p.id(), p.type(), p.status(), venueId, venue.name(), venue.dataVersion(), stale,
+                        p.createdAt(), escalates, source, List.of(), null, null, null, hours.list(venueId), proposed,
+                        OpeningHoursRules.problems(proposed == null ? List.of() : proposed));
             }
             return new ConfirmDetail(p.id(), p.type(), p.status(), venueId, venue.name(), venue.dataVersion(), stale,
-                    p.createdAt(), escalates, source, List.of(), null, null, p.content(), List.of());
+                    p.createdAt(), escalates, source, List.of(), null, null, p.content(), null, null, List.of());
         });
     }
 
@@ -133,6 +146,12 @@ public class OwnerConfirmService {
                 EventDraft event = req.event() != null ? req.event() : parse(p.content(), EventDraft.class);
                 after.put("eventId", writer.publishEvent(venueId, p.sourceId(), event));
                 after.put("event", event);
+                accepted = 1;
+                total = 1;
+            } else if ("OPENING_HOURS".equals(p.type())) {
+                List<HourRange> week = parse(p.content(), OpeningHoursDraft.class).hours();
+                after.put("before", writer.publishHours(venueId, week));
+                after.put("hours", week);
                 accepted = 1;
                 total = 1;
             } else {

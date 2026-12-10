@@ -1,6 +1,7 @@
 package vn.musicbox.owner.controller;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.http.CacheControl;
@@ -9,6 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,18 +29,17 @@ import vn.musicbox.owner.dto.OwnerDtos.AwaitingRow;
 import vn.musicbox.owner.dto.OwnerDtos.ConfirmDetail;
 import vn.musicbox.owner.dto.OwnerDtos.ConfirmRequest;
 import vn.musicbox.owner.dto.OwnerDtos.ConfirmResult;
-import vn.musicbox.owner.dto.OwnerDtos.OpeningHoursForm;
+import vn.musicbox.owner.dto.OwnerDtos.ListingForm;
+import vn.musicbox.owner.dto.OwnerDtos.OwnedVenue;
 import vn.musicbox.owner.dto.OwnerDtos.OwnerVenueData;
-import vn.musicbox.owner.dto.OwnerDtos.PriceListForm;
-import vn.musicbox.owner.dto.OwnerDtos.RoomsForm;
-import vn.musicbox.owner.service.OwnerAccess;
 import vn.musicbox.owner.service.OwnerConfirmService;
 import vn.musicbox.owner.service.OwnerVenueService;
 import vn.musicbox.shared.exception.ApiException;
 import vn.musicbox.shared.security.CurrentUser;
 import vn.musicbox.shared.storage.FileStorage.StoredFile;
 import vn.musicbox.venue.dto.AdminVenueDtos.VenueEditView;
-import vn.musicbox.venue.dto.AdminVenueDtos.VenueForm;
+import vn.musicbox.venue.dto.VenueDtos.AvatarView;
+import vn.musicbox.venue.service.VenueAvatarService;
 
 /** Owner portal. Every per-venue endpoint requires owning that venue. */
 @RestController
@@ -48,22 +49,22 @@ public class OwnerVenueController {
 
     private static final String OWNS = "@ownerAccess.isOwner(#venueId)";
 
-    private final OwnerAccess ownerAccess;
     private final OwnerVenueService venues;
     private final OwnerConfirmService confirm;
     private final SourceAdminService sources;
+    private final VenueAvatarService avatars;
 
-    public OwnerVenueController(OwnerAccess ownerAccess, OwnerVenueService venues, OwnerConfirmService confirm,
-            SourceAdminService sources) {
-        this.ownerAccess = ownerAccess;
+    public OwnerVenueController(OwnerVenueService venues, OwnerConfirmService confirm, SourceAdminService sources,
+            VenueAvatarService avatars) {
         this.venues = venues;
         this.confirm = confirm;
         this.sources = sources;
+        this.avatars = avatars;
     }
 
     @GetMapping
-    public List<OwnerAccess.OwnedVenue> myVenues() {
-        return ownerAccess.venuesOf(CurrentUser.id());
+    public List<OwnedVenue> myVenues() {
+        return venues.myVenues(CurrentUser.id());
     }
 
     // ---------------------------------------------------------------- data
@@ -74,34 +75,31 @@ public class OwnerVenueController {
         return venues.data(venueId);
     }
 
+    /** The listing editor's one save; see {@link OwnerVenueService#save}. */
+    @PutMapping("/{venueId}")
+    @PreAuthorize(OWNS)
+    public OwnerVenueData save(@PathVariable long venueId, @Valid @RequestBody ListingForm form) {
+        return venues.save(CurrentUser.id(), venueId, form);
+    }
+
     @GetMapping("/{venueId}/info")
     @PreAuthorize(OWNS)
     public VenueEditView info(@PathVariable long venueId) {
         return venues.info(venueId);
     }
 
-    @PutMapping("/{venueId}/info")
+    // ---------------------------------------------------------------- avatar
+
+    @PutMapping(path = "/{venueId}/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize(OWNS)
-    public VenueEditView updateInfo(@PathVariable long venueId, @Valid @RequestBody VenueForm form) {
-        return venues.updateInfo(CurrentUser.id(), venueId, form);
+    public AvatarView setAvatar(@PathVariable long venueId, @RequestParam("file") MultipartFile file) throws IOException {
+        return avatars.upload(CurrentUser.id(), venueId, file.getBytes());
     }
 
-    @PutMapping("/{venueId}/opening-hours")
+    @DeleteMapping("/{venueId}/avatar")
     @PreAuthorize(OWNS)
-    public OwnerVenueData updateHours(@PathVariable long venueId, @Valid @RequestBody OpeningHoursForm form) {
-        return venues.updateHours(CurrentUser.id(), venueId, form);
-    }
-
-    @PutMapping("/{venueId}/rooms")
-    @PreAuthorize(OWNS)
-    public OwnerVenueData updateRooms(@PathVariable long venueId, @Valid @RequestBody RoomsForm form) {
-        return venues.updateRooms(CurrentUser.id(), venueId, form);
-    }
-
-    @PutMapping("/{venueId}/price-list")
-    @PreAuthorize(OWNS)
-    public OwnerVenueData updatePriceList(@PathVariable long venueId, @Valid @RequestBody PriceListForm form) {
-        return venues.updatePriceList(CurrentUser.id(), venueId, form);
+    public AvatarView removeAvatar(@PathVariable long venueId) {
+        return avatars.removeUpload(CurrentUser.id(), venueId);
     }
 
     // ---------------------------------------------------------------- new posts
@@ -110,10 +108,17 @@ public class OwnerVenueController {
     @PreAuthorize(OWNS)
     public ResponseEntity<SourceCreated> submit(@PathVariable long venueId,
             @RequestParam(required = false) String text,
-            @RequestParam(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "file", required = false) List<MultipartFile> files,
             @RequestParam(required = false) String url) throws IOException {
-        byte[] image = file == null || file.isEmpty() ? null : file.getBytes();
-        SourceCreated created = sources.ownerSubmit(CurrentUser.id(), venueId, text, image, url);
+        List<byte[]> images = new ArrayList<>();
+        if (files != null) {
+            for (MultipartFile f : files) {
+                if (f != null && !f.isEmpty()) {
+                    images.add(f.getBytes());
+                }
+            }
+        }
+        SourceCreated created = sources.ownerSubmit(CurrentUser.id(), venueId, text, images, url);
         return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
@@ -123,13 +128,15 @@ public class OwnerVenueController {
         return sources.listOwner(venueId, 30);
     }
 
-    @GetMapping("/{venueId}/sources/{id}/file")
+    /** Image {@code n} (0-based) of a submitted post; without {@code n}, the first. */
+    @GetMapping({"/{venueId}/sources/{id}/file", "/{venueId}/sources/{id}/file/{n}"})
     @PreAuthorize(OWNS)
-    public ResponseEntity<byte[]> sourceFile(@PathVariable long venueId, @PathVariable long id) {
+    public ResponseEntity<byte[]> sourceFile(@PathVariable long venueId, @PathVariable long id,
+            @PathVariable(required = false) Integer n) {
         if (!sources.venueOf(id).map(v -> v == venueId).orElse(false)) {
             throw ApiException.notFound("SOURCE_FILE_NOT_FOUND", "Nguồn này không có ảnh");
         }
-        StoredFile file = sources.file(id);
+        StoredFile file = sources.file(id, n == null ? 0 : n);
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(file.contentType() == null ? "image/jpeg" : file.contentType()))
                 .cacheControl(CacheControl.noStore())

@@ -38,15 +38,18 @@ public class ApifyHttpClient implements ApifyClient {
 
     private final String token;
     private final String actor;
+    private final String pageActor;
     private final RestClient api;
     private final RestClient cdn;
     private final JsonMapper json;
 
     public ApifyHttpClient(@Value("${musicbox.apify.token:}") String token,
             @Value("${musicbox.apify.actor:apify~facebook-posts-scraper}") String actor,
+            @Value("${musicbox.apify.page-actor:apify~facebook-pages-scraper}") String pageActor,
             @Value("${musicbox.apify.api-url:https://api.apify.com}") String apiUrl, JsonMapper json) {
         this.token = token == null ? "" : token.trim();
         this.actor = actor;
+        this.pageActor = pageActor;
         this.json = json;
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15))
                 .followRedirects(HttpClient.Redirect.NORMAL).build();
@@ -69,10 +72,46 @@ public class ApifyHttpClient implements ApifyClient {
         input.put("startUrls", List.of(Map.of("url", pageUrl)));
         input.put("resultsLimit", limit);
         input.put("onlyPostsNewerThan", since.toLocalDate().toString());
-        String raw;
+        String raw = run(actor, input);
+        List<Post> posts = parse(raw);
+        if (posts.isEmpty()) {
+            String error = pageError(raw);
+            if (error != null) {
+                throw new ApifyException(error, false);
+            }
+        }
+        return posts;
+    }
+
+    @Override
+    public String pageAvatarUrl(String pageUrl) {
+        Map<String, Object> input = new LinkedHashMap<>();
+        input.put("startUrls", List.of(Map.of("url", pageUrl)));
+        String raw = run(pageActor, input);
+        String error = pageError(raw);
+        if (error != null) {
+            throw new ApifyException(error, false);
+        }
+        return avatar(raw);
+    }
+
+    /** Profile picture of apify/facebook-pages-scraper output (about 200x200); null when the page has none. */
+    String avatar(String raw) {
+        JsonNode items = json.readTree(raw == null ? "[]" : raw);
+        for (JsonNode item : items.isArray() ? items : List.<JsonNode>of()) {
+            String url = text(item, "profilePictureUrl", "profilePic");
+            if (url != null && url.startsWith("https://")) {
+                return url;
+            }
+        }
+        return null;
+    }
+
+    /** One synchronous actor run; HTTP failures become ApifyException (the token never appears in messages). */
+    private String run(String actorId, Map<String, Object> input) {
         try {
-            raw = api.post()
-                    .uri("/v2/acts/{actor}/run-sync-get-dataset-items?timeout=300", actor)
+            return api.post()
+                    .uri("/v2/acts/{actor}/run-sync-get-dataset-items?timeout=300", actorId)
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(json.writeValueAsString(input))
@@ -87,7 +126,7 @@ public class ApifyHttpClient implements ApifyClient {
                 throw new ApifyException("Tài khoản Apify đã hết hạn mức (HTTP 402)", false);
             }
             if (status == 404) {
-                throw new ApifyException("Không tìm thấy actor Apify " + actor, false);
+                throw new ApifyException("Không tìm thấy actor Apify " + actorId, false);
             }
             throw new ApifyException("Apify trả lỗi HTTP " + status, true);
         } catch (ResourceAccessException e) {
@@ -95,14 +134,6 @@ public class ApifyHttpClient implements ApifyClient {
         } catch (RestClientException e) {
             throw new ApifyException("Gọi Apify lỗi: " + e.getClass().getSimpleName(), true);
         }
-        List<Post> posts = parse(raw);
-        if (posts.isEmpty()) {
-            String error = pageError(raw);
-            if (error != null) {
-                throw new ApifyException(error, false);
-            }
-        }
-        return posts;
     }
 
     /**
@@ -120,8 +151,10 @@ public class ApifyHttpClient implements ApifyClient {
             if (desc != null) {
                 desc = desc.strip().replaceAll("[.\\s]+$", "");
             }
-            String hint = text(item, "url") != null && text(item, "url").contains("/share/")
-                    ? " Đường dẫn dạng /share/ thường không đọc được: hãy thay bằng địa chỉ trang (facebook.com/<tên trang>)."
+            // the page itself hides posts from visitors who are not logged in (age limit, audience setting)
+            String hint = code.equals("age_restricted") || code.equals("not_available")
+                    ? " Trang chỉ hiện cho người đã đăng nhập Facebook nên không thu thập tự động được;"
+                            + " hãy nhập bài ở trang Nguồn và tải ảnh đại diện trong trang sửa quán."
                     : " Kiểm tra lại đường dẫn fanpage trong trang sửa quán.";
             return "Apify không đọc được fanpage (" + code + ")"
                     + (desc == null ? "." : ": " + (desc.length() > 160 ? desc.substring(0, 160) + "…" : desc) + ".")
@@ -225,6 +258,6 @@ public class ApifyHttpClient implements ApifyClient {
 
     /** For tests of parsing without HTTP. */
     static ApifyHttpClient forParsing(JsonMapper json) {
-        return new ApifyHttpClient("", "a~b", "https://api.apify.invalid", json);
+        return new ApifyHttpClient("", "a~b", "a~c", "https://api.apify.invalid", json);
     }
 }

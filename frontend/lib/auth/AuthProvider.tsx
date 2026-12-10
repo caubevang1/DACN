@@ -15,6 +15,8 @@ type AuthContextValue = {
   login: (email: string, password: string) => Promise<User>;
   register: (input: RegisterInput) => Promise<User>;
   logout: () => Promise<void>;
+  /** Signs out every device of the account, this one included. */
+  logoutEverywhere: () => Promise<void>;
   /** Authenticated API call; refreshes an expired access token once and retries. */
   authRequest: <T>(path: string, options?: Parameters<typeof apiRequest>[1]) => Promise<T>;
   /** Downloads an authenticated file (source image) as a Blob. */
@@ -86,24 +88,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(
-    async (input: RegisterInput) =>
-      applySession(await apiRequest<AuthResponse>("/auth/register", { method: "POST", body: input })),
+    async (input: RegisterInput) => applySession(await apiRequest<AuthResponse>("/auth/register", { method: "POST", body: input })),
     [applySession],
   );
 
+  /** A shared browser must stop receiving this account's notifications. */
+  const dropPush = useCallback(async () => {
+    const sub = await currentPushSubscription().catch(() => null);
+    if (sub && tokenRef.current) {
+      await apiRequest<void>(subscriptionPath(sub), { method: "DELETE", accessToken: tokenRef.current }).catch(() => {});
+      await sub.unsubscribe().catch(() => false);
+    }
+  }, []);
+
   const logout = useCallback(async () => {
     try {
-      // a shared browser must stop receiving this account's notifications
-      const sub = await currentPushSubscription().catch(() => null);
-      if (sub && tokenRef.current) {
-        await apiRequest<void>(subscriptionPath(sub), { method: "DELETE", accessToken: tokenRef.current }).catch(() => {});
-        await sub.unsubscribe().catch(() => false);
-      }
+      await dropPush();
       await apiRequest<void>("/auth/logout", { method: "POST" });
     } finally {
       clearSession();
     }
-  }, [clearSession]);
+  }, [clearSession, dropPush]);
+
+  const logoutEverywhere = useCallback(async () => {
+    const token = tokenRef.current ?? (await refresh());
+    if (!token) throw new ApiError(401, "UNAUTHENTICATED", "Bạn cần đăng nhập để thực hiện thao tác này");
+    await dropPush();
+    await apiRequest<void>("/auth/logout-all", { method: "POST", accessToken: token });
+    clearSession();
+  }, [clearSession, dropPush, refresh]);
 
   const authRequest = useCallback(
     async <T,>(path: string, options: Parameters<typeof apiRequest>[1] = {}): Promise<T> => {
@@ -138,8 +151,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ status, user, login, register, logout, authRequest, authBlob, setUser }),
-    [status, user, login, register, logout, authRequest, authBlob],
+    () => ({ status, user, login, register, logout, logoutEverywhere, authRequest, authBlob, setUser }),
+    [status, user, login, register, logout, logoutEverywhere, authRequest, authBlob],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

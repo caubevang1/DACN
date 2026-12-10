@@ -21,8 +21,15 @@ public final class SearchDtos {
         }
     }
 
-    /** method: RULES (rules understood all), AI (model helped), KEYWORD (name search or fallback). */
-    public record ParseResult(SearchFilters filters, List<Chip> understood, String method) {
+    /**
+     * method: RULES (rules understood all), AI (model helped), KEYWORD (name search or fallback).
+     * partial: a rules-only reading with words left over, which a call with the model may still improve.
+     */
+    public record ParseResult(SearchFilters filters, List<Chip> understood, String method, boolean partial) {
+
+        public ParseResult(SearchFilters filters, List<Chip> understood, String method) {
+            this(filters, understood, method, false);
+        }
     }
 
     /** One understood filter as shown to the user; keys = the query parameters removing it clears. */

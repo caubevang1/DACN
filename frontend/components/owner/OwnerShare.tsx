@@ -1,8 +1,14 @@
 "use client";
 
+import { Store } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { EmptyState } from "@/components/common/EmptyState";
+import { Field } from "@/components/common/Field";
+import { Loading } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
 import OwnerSubmitForm, { type SharedPost } from "@/components/owner/OwnerSubmitForm";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { OwnedVenue } from "@/lib/types/owner";
 
@@ -51,34 +57,50 @@ export default function OwnerShare() {
       .catch(() => setVenues([]));
   }, [authRequest]);
 
-  if (!shared || !venues) return <p className="text-sm text-zinc-500">Đang tải…</p>;
-  if (venues.length === 0) return <p className="text-sm text-zinc-500">Bạn chưa quản lý quán nào.</p>;
+  if (!shared || !venues) return <Loading />;
+  if (venues.length === 0)
+    return (
+      <EmptyState
+        icon={Store}
+        title="Bạn chưa quản lý quán nào"
+        description="Gửi yêu cầu nhận quán trước, rồi chia sẻ bài từ fanpage vào đây."
+        className="rounded-lg border bg-card"
+      />
+    );
 
   return (
-    <div className="flex max-w-2xl flex-col gap-4">
-      {shared.lostFile && <p className="text-sm text-amber-700">Ảnh được chia sẻ chưa được giữ lại (ứng dụng vừa cài). Hãy chọn lại ảnh bên dưới.</p>}
-      {venues.length > 1 && (
-        <label className="flex flex-col gap-1.5 text-sm">
-          <span className="font-medium">Gửi cho quán</span>
-          <select
-            className="rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700"
-            value={venueId ?? ""}
-            onChange={(e) => setVenueId(e.target.value ? Number(e.target.value) : null)}
-          >
-            <option value="">Chọn quán</option>
-            {venues.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {venueId != null ? (
-        <OwnerSubmitForm key={venueId} venueId={venueId} initial={shared} />
-      ) : (
-        <p className="text-sm text-zinc-500">Chọn quán để gửi bài.</p>
-      )}
+    <div className="flex flex-col gap-4">
+      {shared.lostFile && <Notice tone="warning">Ảnh được chia sẻ chưa được giữ lại (ứng dụng vừa cài). Hãy chọn lại ảnh bên dưới.</Notice>}
+      <section className="rounded-lg border bg-card">
+        {venues.length > 1 && (
+          <div className="border-b px-5 py-4">
+            <Field label="Gửi cho quán" htmlFor="share-venue">
+              <Select value={venueId != null ? String(venueId) : undefined} onValueChange={(v) => setVenueId(Number(v))}>
+                <SelectTrigger id="share-venue" className="w-full">
+                  <SelectValue placeholder="Chọn quán" />
+                </SelectTrigger>
+                <SelectContent>
+                  {venues.map((v) => (
+                    <SelectItem key={v.id} value={String(v.id)}>
+                      {v.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+        )}
+        {venueId != null ? (
+          <OwnerSubmitForm
+            key={venueId}
+            venueId={venueId}
+            initial={shared}
+            footerClassName="flex justify-end rounded-b-lg border-t bg-background px-5 py-3"
+          />
+        ) : (
+          <p className="px-5 py-6 text-[13px] text-muted-foreground">Chọn quán để gửi bài.</p>
+        )}
+      </section>
     </div>
   );
 }

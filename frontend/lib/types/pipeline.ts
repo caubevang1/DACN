@@ -11,6 +11,8 @@ export type SourceRow = {
   channel: string;
   url: string | null;
   hasFile: boolean;
+  /** images of the source (owner posts may carry up to 5) */
+  fileCount: number;
   preview: string | null;
   postedAt: string | null;
   collectedAt: string;
@@ -24,7 +26,7 @@ export type SourceRow = {
   firstPendingProposalId: number | null;
 };
 
-export type ProposalType = "PRICE_LIST" | "EVENT" | "ADDRESS" | "MERGE";
+export type ProposalType = "PRICE_LIST" | "EVENT" | "OPENING_HOURS" | "ADDRESS" | "MERGE";
 export type ProposalStatus = "PENDING" | "AWAITING_OWNER" | "APPROVED" | "REJECTED";
 
 export type ProposalRow = {
@@ -150,6 +152,8 @@ export type ProposalDetail = {
   confidence: number | null;
   model: string;
   promptVersion: string;
+  /** Worker job that produced the proposal; null when made by hand */
+  jobId: number | null;
   baseVersion: number | null;
   createdAt: string;
   reviewNote: string | null;
@@ -179,18 +183,19 @@ export type JobView = {
   venueName: string | null;
 };
 
-export type JobPage = { items: JobView[]; counts: { pending: number; running: number; failed: number; done: number } };
+export type JobPage = { items: JobView[]; counts: { pending: number; running: number; failed: number; done: number; doneLast24h: number } };
 
 export const PROPOSAL_TYPE_LABEL: Record<ProposalType, string> = {
   PRICE_LIST: "Bảng giá",
   EVENT: "Sự kiện",
+  OPENING_HOURS: "Giờ mở cửa",
   ADDRESS: "Địa chỉ",
   MERGE: "Gộp quán",
 };
 
 export const EVENT_TYPE_LABEL: Record<string, string> = {
   PROMOTION: "Khuyến mãi",
-  TEMP_CLOSED: "Tạm nghỉ",
+  TEMP_CLOSED: "Tạm đóng cửa",
   HOURS_CHANGE: "Đổi giờ mở cửa",
   OPENING: "Khai trương",
   OTHER: "Khác",
@@ -201,9 +206,9 @@ export const JOB_TYPE_LABEL: Record<string, string> = {
   read_post: "Đọc bài đăng",
   geocode_venue: "Chuẩn hóa địa chỉ",
   scan_duplicates: "Quét quán trùng",
-  send_email: "Gửi email thông báo",
   owner_follow_up: "Nhắc chủ quán, chuyển đề xuất quá hạn",
   crawl: "Thu thập fanpage",
+  page_avatar: "Lấy ảnh đại diện fanpage",
 };
 
 /** GET /api/admin/venue-pages. */
@@ -216,11 +221,15 @@ export type VenuePageRow = {
   pageUrl: string;
   connected: boolean;
   lastPostAt: string | null;
+  /** Start of the newest collected post */
+  latestPostText: string | null;
   posts30d: number;
   lastJobId: number | null;
   lastJobStatus: JobStatus | null;
   lastJobError: string | null;
   lastJobAt: string | null;
+  /** Uploaded or fanpage picture shown for the venue; null = none yet */
+  avatarUrl: string | null;
 };
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
@@ -228,6 +237,14 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   RUNNING: "Đang chạy",
   DONE: "Xong",
   FAILED: "Lỗi",
+};
+
+/** Where a source came from (sources.channel). */
+export const CHANNEL_LABEL: Record<string, string> = {
+  APIFY: "fanpage",
+  GRAPH_API: "fanpage",
+  OWNER_SUBMIT: "chủ quán gửi",
+  ADMIN_UPLOAD: "quản trị viên",
 };
 
 export const SOURCE_RESULT_LABEL: Record<string, string> = {

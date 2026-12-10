@@ -1,0 +1,165 @@
+/* Leaflet: ghim giá, ghim đang chọn, cụm ghim, popup, nút điều khiển */
+/* background = paper colour of the OpenFreeMap Liberty style, so the map does not flash while loading */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: #f8f4f0;
+}
+
+/* L.divIcon({ className: 'mb-pin', html: '<span>120k</span>', iconSize: null }) */
+.mb-pin {
+  background: none;
+  border: 0;
+}
+.mb-pin > span {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 9999px;
+  transform: translate(-50%, calc(-100% - 6px));
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--input);
+  box-shadow: var(--shadow-md);
+  font: 600 12px/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    transform 0.15s,
+    background 0.15s;
+}
+.mb-pin > span::after {
+  /* mũi nhọn */
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  border-right: 1px solid var(--input);
+  border-bottom: 1px solid var(--input);
+  transform: translateX(-50%) rotate(45deg);
+}
+.mb-pin.is-closed > span {
+  color: var(--muted-foreground);
+  background: var(--background);
+}
+.mb-pin.has-deal > span::before {
+  /* chấm ưu đãi */
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--warning-dot);
+  border: 2px solid var(--card);
+}
+/* Ghim đang chọn / card đang hover: marker.setZIndexOffset(1000) */
+.mb-pin.is-active > span {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+  transform: translate(-50%, calc(-100% - 6px)) scale(1.12);
+  box-shadow: 0 6px 16px oklch(0.541 0.281 293.009 / 0.35);
+}
+.mb-pin.is-active > span::after {
+  border-color: var(--primary);
+}
+
+/* leaflet.markercluster: iconCreateFunction → className 'mb-cluster' */
+.mb-cluster {
+  display: flex !important;
+  align-items: center;
+  justify-content: center;
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--accent-foreground);
+  border: 2px solid var(--primary);
+  box-shadow: 0 0 0 6px oklch(0.541 0.281 293.009 / 0.14);
+  font: 700 13px/1 var(--font-sans);
+}
+
+/* Vị trí của tôi */
+.mb-me {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--info-dot);
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 8px oklch(0.623 0.214 259.815 / 0.18);
+}
+
+/* Popup */
+.leaflet-popup-content-wrapper {
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  padding: 0;
+}
+.leaflet-popup-content {
+  margin: 12px;
+  font-size: 13px;
+  line-height: 18px;
+}
+.leaflet-popup-tip {
+  box-shadow: none;
+  border: 1px solid var(--border);
+}
+.leaflet-container a.leaflet-popup-close-button {
+  top: 6px;
+  right: 6px;
+  color: var(--muted-foreground);
+}
+
+/* Nút điều khiển */
+.leaflet-bar {
+  border: 1px solid var(--border) !important;
+  border-radius: var(--radius-md) !important;
+  box-shadow: var(--shadow-sm) !important;
+  overflow: hidden;
+}
+.leaflet-bar a {
+  width: 34px !important;
+  height: 34px !important;
+  line-height: 34px !important;
+  color: var(--foreground);
+  border-bottom: 1px solid var(--border) !important;
+}
+.leaflet-bar a:hover {
+  background: var(--muted);
+}
+.leaflet-control-attribution {
+  font-size: 10px;
+  background: rgb(255 255 255 / 0.88) !important;
+  border-top-left-radius: 6px;
+  color: var(--muted-foreground);
+}
+
+/* Single venue (detail page, admin pin) */
+.mb-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--primary);
+  border: 3px solid #fff;
+  box-shadow:
+    0 0 0 1px oklch(0.541 0.281 293.009 / 0.4),
+    0 2px 6px rgb(0 0 0 / 0.2);
+}
+.mb-dot.is-muted {
+  background: var(--muted-foreground);
+  box-shadow:
+    0 0 0 1px rgb(24 24 27 / 0.25),
+    0 2px 6px rgb(0 0 0 / 0.2);
+}
+
+/* Results reloading: old pins fade until the new ones arrive */
+.mb-map-loading .mb-pin > span {
+  opacity: 0.5;
+}

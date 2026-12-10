@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { Loading } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
 /**
@@ -18,13 +20,16 @@ export default function OwnerGuard({ children, requireOwner = true }: { children
   }, [status, router]);
 
   if (status !== "authenticated" || !user) {
-    return <p className="text-sm text-zinc-500">Đang kiểm tra quyền truy cập…</p>;
+    return <Loading label="Đang kiểm tra quyền truy cập…" />;
   }
   if (requireOwner && !user.owner) {
     return (
-      <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-        Trang này dành cho chủ quán đã được xác nhận. <Link href="/owner" className="underline">Gửi yêu cầu nhận quán</Link>
-      </p>
+      <Notice tone="warning">
+        Trang này dành cho chủ quán đã được xác nhận.{" "}
+        <Link href="/owner" className="font-medium underline">
+          Gửi yêu cầu nhận quán
+        </Link>
+      </Notice>
     );
   }
   return <>{children}</>;

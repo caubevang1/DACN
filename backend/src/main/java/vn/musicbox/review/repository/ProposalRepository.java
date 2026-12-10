@@ -35,8 +35,8 @@ public class ProposalRepository {
         this.json = json;
     }
 
-    public record ProposalRecord(long id, String type, String status, long venueId, Long sourceId, Long targetId,
-            JsonNode content, Double confidence, String model, String promptVersion, Integer baseVersion,
+    public record ProposalRecord(long id, String type, String status, long venueId, Long sourceId, Long jobId,
+            Long targetId, JsonNode content, Double confidence, String model, String promptVersion, Integer baseVersion,
             OffsetDateTime createdAt, String reviewNote, String reviewerEmail, OffsetDateTime reviewedAt) {
 
         public boolean open() {
@@ -44,7 +44,8 @@ public class ProposalRepository {
         }
     }
 
-    public ProposalPage page(String status, String type, int page, int size) {
+    /** sort: "confidence" (highest first) or "newest". */
+    public ProposalPage page(String status, String type, String sort, int page, int size) {
         String where = """
                 WHERE (CAST(:status AS text) IS NULL OR p.status = :status)
                   AND (CAST(:type AS text) IS NULL OR p.target_type = :type)
@@ -61,6 +62,9 @@ public class ProposalRepository {
                                                   || jsonb_array_length(coalesce(p.content -> 'roomTypes', '[]'::jsonb))
                                                   || ' loại phòng'
                            WHEN 'EVENT' THEN p.content ->> 'title'
+                           WHEN 'OPENING_HOURS' THEN 'Giờ mở cửa mới: '
+                                                  || jsonb_array_length(coalesce(p.content -> 'hours', '[]'::jsonb))
+                                                  || ' khung giờ'
                            WHEN 'ADDRESS' THEN p.content ->> 'address'
                            WHEN 'MERGE' THEN 'Gộp "' || (p.content ->> 'mergeName') || '" vào "'
                                              || (p.content ->> 'keepName') || '"'
@@ -69,10 +73,7 @@ public class ProposalRepository {
                 FROM proposals p
                 JOIN venues v ON v.id = p.venue_id
                 LEFT JOIN sources s ON s.id = p.source_id
-                """ + where + """
-                ORDER BY p.confidence DESC NULLS LAST, p.id
-                LIMIT :size OFFSET :offset
-                """)
+                """ + where + " ORDER BY " + orderBy(sort) + " LIMIT :size OFFSET :offset")
                 .param("status", status).param("type", type)
                 .param("size", size).param("offset", page * size)
                 .query((rs, i) -> new ProposalRow(rs.getLong("id"), rs.getString("target_type"),
@@ -91,9 +92,24 @@ public class ProposalRepository {
         return new ProposalPage(items, total, page, size, pending);
     }
 
+    /** Pending ids in queue order (highest confidence first); {@code type} null = every type. */
+    public List<Long> pendingIds(String type, int limit) {
+        return jdbc.sql("""
+                SELECT p.id FROM proposals p
+                WHERE p.status = 'PENDING' AND (CAST(:type AS text) IS NULL OR p.target_type = :type)
+                """ + " ORDER BY " + orderBy("confidence") + " LIMIT :limit")
+                .param("type", type).param("limit", limit)
+                .query(Long.class).list();
+    }
+
+    private static String orderBy(String sort) {
+        return "newest".equals(sort) ? "p.created_at DESC, p.id DESC" : "p.confidence DESC NULLS LAST, p.id";
+    }
+
     public Optional<ProposalRecord> find(long id, boolean lock) {
         return jdbc.sql("""
-                SELECT p.id, p.target_type, p.status, p.venue_id, p.source_id, p.target_id, p.content::text AS content,
+                SELECT p.id, p.target_type, p.status, p.venue_id, p.source_id, p.job_id, p.target_id,
+                       p.content::text AS content,
                        p.confidence, p.model, p.prompt_version, p.base_version, p.created_at, p.review_note,
                        u.email AS reviewer_email, p.reviewed_at
                 FROM proposals p LEFT JOIN users u ON u.id = p.reviewer_id
@@ -102,7 +118,7 @@ public class ProposalRepository {
                 .param(id)
                 .query((rs, i) -> new ProposalRecord(rs.getLong("id"), rs.getString("target_type"),
                         rs.getString("status"), rs.getLong("venue_id"), (Long) rs.getObject("source_id"),
-                        (Long) rs.getObject("target_id"), json.readTree(rs.getString("content")),
+                        (Long) rs.getObject("job_id"), (Long) rs.getObject("target_id"), json.readTree(rs.getString("content")),
                         toDouble(rs.getObject("confidence")), rs.getString("model"), rs.getString("prompt_version"),
                         (Integer) rs.getObject("base_version"), rs.getObject("created_at", OffsetDateTime.class),
                         rs.getString("review_note"), rs.getString("reviewer_email"),

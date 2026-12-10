@@ -1,5 +1,6 @@
 package vn.musicbox.identity.service;
 
+import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -29,17 +30,20 @@ public class AccountService {
     private final PasswordEncoder passwordEncoder;
     private final AccessTokenService accessTokens;
     private final RefreshTokenService refreshTokens;
+    private final LoginThrottle throttle;
     private final OwnerAccess ownerAccess;
     private final AuditService audit;
     /** Checked against a dummy hash for unknown emails so response time does not reveal registered emails. */
     private final String dummyHash;
 
     public AccountService(UserRepository users, PasswordEncoder passwordEncoder, AccessTokenService accessTokens,
-            RefreshTokenService refreshTokens, OwnerAccess ownerAccess, AuditService audit) {
+            RefreshTokenService refreshTokens, LoginThrottle throttle, OwnerAccess ownerAccess,
+            AuditService audit) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.accessTokens = accessTokens;
         this.refreshTokens = refreshTokens;
+        this.throttle = throttle;
         this.ownerAccess = ownerAccess;
         this.audit = audit;
         this.dummyHash = passwordEncoder.encode("dummy-password-for-timing");
@@ -62,13 +66,17 @@ public class AccountService {
     }
 
     @Transactional
-    public Session login(LoginRequest req, String device) {
-        User user = users.findByEmailIgnoreCase(req.email().trim()).orElse(null);
+    public Session login(LoginRequest req, String device, String ip) {
+        String email = req.email().trim();
+        throttle.check(email, ip);
+        User user = users.findByEmailIgnoreCase(email).orElse(null);
         String hash = user != null ? user.getPasswordHash() : dummyHash;
         boolean matches = passwordEncoder.matches(req.password(), hash);
         if (user == null || !matches) {
+            throttle.failed(email, ip);
             throw ApiException.unauthorized("INVALID_CREDENTIALS", "Email hoặc mật khẩu không đúng");
         }
+        throttle.clear(email);
         return startSession(user, device);
     }
 
@@ -83,6 +91,13 @@ public class AccountService {
     @Transactional
     public void logout(String rawRefreshToken) {
         refreshTokens.revoke(rawRefreshToken);
+    }
+
+    /** Signs out every device, this one included. */
+    @Transactional
+    public void logoutEverywhere(long userId) {
+        int revoked = refreshTokens.revokeAll(userId);
+        audit.record(userId, "LOGGED_OUT_EVERYWHERE", "user", userId, null, Map.of("sessionsRevoked", revoked));
     }
 
     @Transactional(readOnly = true)
@@ -113,7 +128,7 @@ public class AccountService {
         if (passwordEncoder.matches(req.newPassword(), user.getPasswordHash())) {
             throw ApiException.badRequest("SAME_PASSWORD", "Mật khẩu mới phải khác mật khẩu hiện tại");
         }
-        user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        user.changePassword(passwordEncoder.encode(req.newPassword()), OffsetDateTime.now());
         int revoked = refreshTokens.revokeAllExcept(userId, currentRefreshToken);
         audit.record(userId, "PASSWORD_CHANGED", "user", userId, null, Map.of("otherSessionsRevoked", revoked));
     }
@@ -131,6 +146,7 @@ public class AccountService {
     private UserResponse toResponse(User user) {
         return new UserResponse(user.getId(), user.getEmail(), user.getDisplayName(), user.getPhone(),
                 user.getRole(), ownerAccess.ownsAnyVenue(user.getId()), user.getTelegramChatId() != null,
+                user.getTelegramChatId() != null ? user.getTelegramUsername() : null, user.getPasswordChangedAt(),
                 user.getCreatedAt());
     }
 

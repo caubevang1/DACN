@@ -1,6 +1,7 @@
 package vn.musicbox.booking.controller;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -46,19 +47,25 @@ public class OwnerBookingController {
         return bookings.createManual(CurrentUser.id(), venueId, form);
     }
 
-    @PostMapping("/bookings/{id}/confirm")
-    public BookingView confirm(@PathVariable long venueId, @PathVariable long id) {
-        return bookings.confirm(CurrentUser.id(), venueId, id);
+    /** Confirms every room still pending in the booking's request. */
+    @PostMapping("/bookings/{id}/confirm-request")
+    public List<BookingView> confirmRequest(@PathVariable long venueId, @PathVariable long id) {
+        return bookings.confirmRequest(CurrentUser.id(), venueId, id);
     }
 
-    @PostMapping("/bookings/{id}/reject")
-    public BookingView reject(@PathVariable long venueId, @PathVariable long id) {
-        return bookings.reject(CurrentUser.id(), venueId, id);
+    @PostMapping("/bookings/{id}/reject-request")
+    public List<BookingView> rejectRequest(@PathVariable long venueId, @PathVariable long id) {
+        return bookings.rejectRequest(CurrentUser.id(), venueId, id);
     }
 
     @PostMapping("/bookings/{id}/cancel")
     public BookingView cancel(@PathVariable long venueId, @PathVariable long id) {
         return bookings.cancelByOwner(CurrentUser.id(), venueId, id);
+    }
+
+    @PostMapping("/bookings/{id}/check-in")
+    public BookingView checkIn(@PathVariable long venueId, @PathVariable long id) {
+        return bookings.checkIn(CurrentUser.id(), venueId, id);
     }
 
     @PostMapping("/bookings/{id}/extend")

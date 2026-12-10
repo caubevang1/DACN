@@ -1,12 +1,10 @@
 package vn.musicbox.booking.controller;
 
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,19 +15,16 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import vn.musicbox.booking.dto.BookingDtos.AvailabilityView;
 import vn.musicbox.booking.dto.BookingDtos.BookingForm;
 import vn.musicbox.booking.dto.BookingDtos.BookingView;
-import vn.musicbox.booking.dto.BookingDtos.QuoteView;
+import vn.musicbox.booking.dto.BookingDtos.CancelForm;
 import vn.musicbox.booking.service.BookingService;
 import vn.musicbox.shared.security.CurrentUser;
 
-/** Public availability and price quote; customer bookings. */
+/** Public availability; customer bookings. */
 @RestController
 @RequestMapping("/api")
-@Validated
 public class BookingController {
 
     private final BookingService bookings;
@@ -45,16 +40,10 @@ public class BookingController {
         return bookings.availability(slug, date);
     }
 
-    @GetMapping("/venues/{slug}/quote")
-    public QuoteView quote(@PathVariable String slug, @RequestParam long roomId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) OffsetDateTime start,
-            @RequestParam @Min(30) @Max(720) int minutes) {
-        return bookings.quote(slug, roomId, start, minutes);
-    }
-
+    /** One request: a booking per room, returned in grid order. */
     @PostMapping("/bookings")
     @ResponseStatus(HttpStatus.CREATED)
-    public BookingView create(@Valid @RequestBody BookingForm form) {
+    public List<BookingView> create(@Valid @RequestBody BookingForm form) {
         return bookings.create(CurrentUser.id(), form);
     }
 
@@ -63,8 +52,9 @@ public class BookingController {
         return bookings.mine(CurrentUser.id());
     }
 
+    /** Body optional: {"reason": "..."} is passed on to the venue. */
     @PostMapping("/me/bookings/{id}/cancel")
-    public BookingView cancel(@PathVariable long id) {
-        return bookings.cancelByCustomer(CurrentUser.id(), id);
+    public BookingView cancel(@PathVariable long id, @Valid @RequestBody(required = false) CancelForm form) {
+        return bookings.cancelByCustomer(CurrentUser.id(), id, form == null ? null : form.reason());
     }
 }

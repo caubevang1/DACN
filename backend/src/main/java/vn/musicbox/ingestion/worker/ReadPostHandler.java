@@ -31,7 +31,8 @@ import vn.musicbox.pricing.repository.PriceReadRepository;
 import vn.musicbox.venue.service.Slugs;
 
 /**
- * Reads a post: classify (price change, event, irrelevant) and extract in one model call.
+ * Reads a post (text and every image): classify and extract price list, events and a new weekly schedule in one
+ * model call.
  * Missing start date = posted date; missing end date = 30 days, flagged as guessed. Payload: {@code {"sourceId": ...}}.
  */
 @Component
@@ -47,12 +48,15 @@ public class ReadPostHandler implements JobHandler {
     private final SourceFiles files;
     private final LlmGateway llm;
     private final PriceProposals prices;
+    private final HoursProposals hours;
     private final OwnerSubmissions owner;
     private final TransactionTemplate tx;
     private final Clock clock;
 
     public ReadPostHandler(PipelineRepository repo, PriceReadRepository priceRepo, SourceFiles files,
-            LlmGateway llm, PriceProposals prices, OwnerSubmissions owner, TransactionTemplate tx, Clock clock) {
+            LlmGateway llm, PriceProposals prices, HoursProposals hours, OwnerSubmissions owner, TransactionTemplate tx,
+            Clock clock) {
+        this.hours = hours;
         this.repo = repo;
         this.owner = owner;
         this.priceRepo = priceRepo;
@@ -81,24 +85,34 @@ public class ReadPostHandler implements JobHandler {
             throw JobFailedException.permanent("Nguồn chưa gắn với quán nào");
         }
         boolean hasText = source.contentText() != null && !source.contentText().isBlank();
-        if (!hasText && source.fileKey() == null) {
+        if (!hasText && source.fileKeys().isEmpty()) {
             throw JobFailedException.permanent("Bài đăng không có nội dung");
         }
         VenueRow venue = repo.venue(source.venueId())
                 .orElseThrow(() -> JobFailedException.permanent("Không tìm thấy quán của nguồn"));
-        ImageInput image = source.fileKey() == null ? null : files.image(source.fileKey());
+        List<ImageInput> images = source.fileKeys().stream().map(files::image).toList();
         VenueContext context = ExtractPriceHandler.context(priceRepo, venue, source, clock);
 
-        PostResult result = llm.readPost(source.contentText(), image, context);
+        PostResult result = llm.readPost(source.contentText(), images, context);
 
+        List<String> imageHashes = images.stream().map(i -> Hashes.sha256(i.bytes())).toList();
         String postHash = Hashes.sha256(String.valueOf(venue.id()), String.valueOf(source.contentText()),
-                image == null ? "" : Hashes.sha256(image.bytes()));
+                String.join(",", imageHashes));
         List<NewProposal> proposals = new ArrayList<>();
         int known = 0;
 
         if (result != null && result.priceList() != null) {
             Plan plan = prices.plan(job, source, venue, result.priceList(), llm.model(), Prompts.READ_POST,
                     Hashes.sha256("post-price", postHash));
+            plan.proposal().ifPresent(proposals::add);
+            if (plan.outcome() == Outcome.NO_NEW_INFO) {
+                known++;
+            }
+        }
+
+        if (result != null && result.openingHours() != null) {
+            Plan plan = hours.plan(job, source, venue, result.openingHours(), PriceProposals.clamp(result.confidence()),
+                    result.reason(), llm.model(), Prompts.READ_POST, Hashes.sha256("post-hours", postHash));
             plan.proposal().ifPresent(proposals::add);
             if (plan.outcome() == Outcome.NO_NEW_INFO) {
                 known++;

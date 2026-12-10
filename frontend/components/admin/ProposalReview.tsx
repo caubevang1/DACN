@@ -1,13 +1,25 @@
 "use client";
 
+import { Check, ChevronLeft, ChevronRight, ExternalLink, ServerCog } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { use, useEffect, useState } from "react";
-import { Confidence } from "@/components/admin/ProposalQueue";
-import LazyCompareMap from "@/components/admin/LazyCompareMap";
+import { use, useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
+import { AdminPage } from "@/components/admin/AdminPage";
 import PriceDraftEditor from "@/components/admin/PriceDraftEditor";
+import { type AddressCurrent, AddressView, HoursView, MergeView } from "@/components/admin/ProposalViews";
 import { EventView, SourcePanel } from "@/components/admin/SourceViews";
-import { FormMessage } from "@/components/auth/FormField";
+import { adminSummaryChanged } from "@/components/admin/useAdminSummary";
+import { type Neighbors, useProposalNeighbors } from "@/components/admin/useProposalNeighbors";
+import { ConfidenceMeter } from "@/components/common/ConfidenceMeter";
+import { Field } from "@/components/common/Field";
+import { Loading } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { toSaveError, type SaveError } from "@/lib/api/saveError";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import {
@@ -19,17 +31,28 @@ import {
   type PriceDraft,
   PROPOSAL_TYPE_LABEL,
   type ProposalDetail,
+  type ProposalType,
   type VenueBrief,
 } from "@/lib/types/pipeline";
+import { proposalStatus } from "@/lib/ui/status";
 
 type Loaded = { id: string; detail?: ProposalDetail; error?: string };
 
-/** Review page: source on the left, editable proposal and current data on the right. */
+const HEADING: Record<ProposalType, string> = {
+  PRICE_LIST: "So sánh bảng giá",
+  EVENT: "Sự kiện đề xuất",
+  OPENING_HOURS: "So sánh giờ mở cửa",
+  ADDRESS: "Vị trí",
+  MERGE: "Gộp quán",
+};
+
+/** Review page: source on the left, editable proposal and current data on the right, decisions in a sticky bar. */
 export default function ProposalReview({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { authRequest } = useAuth();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [reload, setReload] = useState(0);
+  const neighbors = useProposalNeighbors(Number(id));
 
   useEffect(() => {
     let cancelled = false;
@@ -41,270 +64,318 @@ export default function ProposalReview({ params }: { params: Promise<{ id: strin
     };
   }, [authRequest, id, reload]);
 
-  if (loaded?.id !== id) return <p className="text-sm text-zinc-500">Đang tải…</p>;
-  if (!loaded.detail) return <p role="alert" className="text-sm text-red-600">{loaded.error}</p>;
+  const back = { href: "/admin/proposals", label: "Đề xuất" };
+  if (loaded?.id !== id) {
+    return (
+      <AdminPage title="Đề xuất" back={back}>
+        <Loading />
+      </AdminPage>
+    );
+  }
+  if (!loaded.detail) {
+    return (
+      <AdminPage title="Đề xuất" back={back}>
+        <Notice tone="danger">{loaded.error}</Notice>
+      </AdminPage>
+    );
+  }
   const d = loaded.detail;
   return (
     // key: rebuild the editor after review or when the venue data changes
-    <ReviewBody key={`${d.id}-${d.status}-${d.venue.dataVersion}`} detail={d} onReload={() => setReload((r) => r + 1)} />
+    <ReviewBody key={`${d.id}-${d.status}-${d.venue.dataVersion}`} detail={d} neighbors={neighbors} onReload={() => setReload((r) => r + 1)} />
   );
 }
 
-function ReviewBody({ detail: d, onReload }: { detail: ProposalDetail; onReload: () => void }) {
+function ReviewBody({ detail: d, neighbors, onReload }: { detail: ProposalDetail; neighbors: Neighbors; onReload: () => void }) {
   const { authRequest } = useAuth();
   const router = useRouter();
   const open = d.status === "PENDING" || d.status === "AWAITING_OWNER";
   const [content, setContent] = useState<unknown>(d.content);
   const [edited, setEdited] = useState(false);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<{ text: string; problems?: string[] } | null>(null);
+  const [pending, setPending] = useState<"approve" | "reject" | null>(null);
+  const [error, setError] = useState<SaveError | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const [note, setNote] = useState("");
+  const noteRef = useRef<HTMLInputElement>(null);
 
   const change = (c: unknown) => {
     setContent(c);
     setEdited(true);
   };
 
-  async function approve() {
-    setPending(true);
+  /** After a decision: the next pending proposal, or back to the queue. */
+  const moveOn = useCallback(() => {
+    adminSummaryChanged();
+    router.push(neighbors.next != null ? `/admin/proposals/${neighbors.next}` : "/admin/proposals");
+  }, [neighbors.next, router]);
+
+  const approve = useCallback(async () => {
+    setPending("approve");
     setError(null);
     try {
       await authRequest(`/admin/proposals/${d.id}/approve`, {
         method: "POST",
         body: { venueVersion: d.venue.dataVersion, ...(edited ? { content } : {}) },
       });
-      router.push("/admin/proposals");
+      toast.success(edited ? "Đã duyệt bản đã sửa." : "Đã duyệt đề xuất.");
+      moveOn();
     } catch (e) {
-      setPending(false);
-      if (!(e instanceof ApiError)) return setError({ text: "Duyệt thất bại, vui lòng thử lại" });
-      const problems = (e.body as { problems?: string[] } | undefined)?.problems;
-      setError({ text: e.message, problems });
+      setPending(null);
+      setError(toSaveError(e, "Duyệt thất bại, vui lòng thử lại"));
       // auto-rejected by the 30-day rule, or data changed: reload to show the new state
-      if (["PROPOSAL_AUTO_REJECTED", "PROPOSAL_ALREADY_REVIEWED", "VENUE_VERSION_CONFLICT"].includes(e.code)) onReload();
+      if (e instanceof ApiError && ["PROPOSAL_AUTO_REJECTED", "PROPOSAL_ALREADY_REVIEWED", "VENUE_VERSION_CONFLICT"].includes(e.code)) onReload();
     }
-  }
+  }, [authRequest, content, d.id, d.venue.dataVersion, edited, moveOn, onReload]);
 
   async function reject(e: React.FormEvent) {
     e.preventDefault();
-    setPending(true);
+    if (!note.trim()) return;
+    setPending("reject");
     setError(null);
     try {
       await authRequest(`/admin/proposals/${d.id}/reject`, { method: "POST", body: { note } });
-      router.push("/admin/proposals");
+      toast.success("Đã từ chối đề xuất.");
+      moveOn();
     } catch (err) {
-      setPending(false);
-      setError({ text: err instanceof ApiError ? (err.fieldErrors.note ?? err.message) : "Từ chối thất bại" });
+      setPending(null);
+      const se = toSaveError(err, "Từ chối thất bại");
+      setError(se.fields.note ? { ...se, text: se.fields.note } : se);
     }
   }
 
-  return (
-    <div className="flex flex-col gap-6">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <Link href="/admin/proposals" className="text-sm text-zinc-500 hover:underline">
-            ← Hàng đợi
-          </Link>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {PROPOSAL_TYPE_LABEL[d.type]}: {d.venue.name}
-          </h1>
-          <p className="mt-1 flex flex-wrap items-center gap-3 text-sm text-zinc-500">
-            <Confidence value={d.confidence} />
-            <span>
-              {d.model} · {d.promptVersion}
-            </span>
-            <span>Tạo {formatDateTime(d.createdAt)}</span>
-            <Link href={`/venues/${d.venue.slug}`} target="_blank" className="underline">
-              Trang quán
-            </Link>
-          </p>
-        </div>
-        {!open && (
-          <div className="rounded-lg border border-zinc-200 px-3 py-2 text-sm dark:border-zinc-800">
-            <div className="font-semibold">{d.status === "APPROVED" ? "Đã duyệt" : "Đã từ chối"}</div>
-            <div className="text-zinc-500">
-              {d.reviewerEmail} · {formatDateTime(d.reviewedAt)}
-            </div>
-            {d.reviewNote && <div className="mt-1 max-w-sm">{d.reviewNote}</div>}
-          </div>
-        )}
-      </header>
+  // A approve · R reject · J next · K previous (not while typing)
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.closest("[role=dialog],[role=listbox]"))) return;
+      const k = e.key.toLowerCase();
+      if (k === "j" && neighbors.next != null) router.push(`/admin/proposals/${neighbors.next}`);
+      else if (k === "k" && neighbors.prev != null) router.push(`/admin/proposals/${neighbors.prev}`);
+      else if (open && pending == null && k === "a" && !rejecting) void approve();
+      else if (open && pending == null && k === "r") {
+        e.preventDefault();
+        setRejecting(true);
+        setTimeout(() => noteRef.current?.focus(), 0);
+      } else return;
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [approve, neighbors, open, pending, rejecting, router]);
 
-      {open && d.guard && (
-        <FormMessage tone="error">
-          {d.guard} Bấm duyệt sẽ tự động từ chối đề xuất này.
-        </FormMessage>
+  return (
+    <AdminPage
+      className="pb-0"
+      back={{ href: "/admin/proposals", label: open ? "Đề xuất · Chờ duyệt" : "Đề xuất" }}
+      title={
+        <>
+          {PROPOSAL_TYPE_LABEL[d.type]} · {d.venue.name}
+          <Badge variant="outline" className="gap-2">
+            <ConfidenceMeter value={d.confidence} className="[&>span:first-child]:w-8" />
+            tin cậy
+          </Badge>
+          <StatusBadge status={proposalStatus(d.status)} />
+        </>
+      }
+      description={
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span>
+            {d.model} · {d.promptVersion}
+          </span>
+          <span className="tabular-nums">Tạo {formatDateTime(d.createdAt)}</span>
+          {d.jobId != null && (
+            <Link href="/admin/jobs" className="inline-flex items-center gap-1 hover:text-foreground">
+              <ServerCog className="size-3.5" aria-hidden />
+              tác vụ #{d.jobId}
+            </Link>
+          )}
+          <Link href={`/venues/${d.venue.slug}`} target="_blank" className="inline-flex items-center gap-1 hover:text-foreground">
+            Trang quán
+            <ExternalLink className="size-3.5" aria-hidden />
+          </Link>
+        </span>
+      }
+      actions={
+        <div className="flex gap-1">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            disabled={neighbors.prev == null}
+            onClick={() => neighbors.prev != null && router.push(`/admin/proposals/${neighbors.prev}`)}
+            aria-label="Đề xuất trước (K)"
+          >
+            <ChevronLeft aria-hidden />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            disabled={neighbors.next == null}
+            onClick={() => neighbors.next != null && router.push(`/admin/proposals/${neighbors.next}`)}
+            aria-label="Đề xuất tiếp (J)"
+          >
+            <ChevronRight aria-hidden />
+          </Button>
+        </div>
+      }
+    >
+      {!open && (
+        <Notice
+          tone={d.status === "APPROVED" ? "success" : "danger"}
+          title={`${proposalStatus(d.status).label} bởi ${d.reviewerEmail ?? "hệ thống"}`}
+        >
+          <span className="tabular-nums">{formatDateTime(d.reviewedAt)}</span>
+          {d.reviewNote && ` · ${d.reviewNote}`}
+        </Notice>
       )}
+      {open && d.guard && <Notice tone="danger">{d.guard} Bấm duyệt sẽ tự động từ chối đề xuất này.</Notice>}
       {open && d.stale && (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
-          Dữ liệu quán đã thay đổi sau khi tạo đề xuất (phiên bản {d.baseVersion} → {d.venue.dataVersion}). Cột “hiện tại” bên dưới là dữ liệu mới nhất, so sánh lại trước khi duyệt.
-        </p>
+        <Notice tone="warning">
+          Dữ liệu quán đã thay đổi sau khi tạo đề xuất (phiên bản {d.baseVersion} → {d.venue.dataVersion}). Phần “hiện tại” là dữ liệu mới nhất, so
+          sánh lại trước khi duyệt.
+        </Notice>
       )}
       {open && d.problems.length > 0 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
-          <p className="font-semibold">Kiểm tra quy tắc phát hiện:</p>
-          <ul className="list-inside list-disc">
+        <Notice tone="warning" title="Kiểm tra quy tắc phát hiện:">
+          <ul className="list-disc pl-4">
             {d.problems.map((p, i) => (
               <li key={i}>{p}</li>
             ))}
           </ul>
-        </div>
+        </Notice>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <SourcePanel source={d.source} filePath={d.source ? `/admin/sources/${d.source.id}/file` : null} />
-        <section className="flex flex-col gap-4 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
+      <div className="flex flex-wrap items-start gap-5">
+        <section className="w-full overflow-hidden rounded-lg border bg-card lg:w-[320px] lg:flex-none" aria-labelledby="source-heading">
+          <h2 id="source-heading" className="border-b px-4 py-3 text-base font-semibold">
+            Nguồn gốc
+          </h2>
+          <div className="p-4">
+            <SourcePanel source={d.source} filePath={d.source ? `/admin/sources/${d.source.id}/file` : null} />
+          </div>
+        </section>
+        <section className="min-w-0 flex-[1_1_520px] overflow-hidden rounded-lg border bg-card" aria-labelledby="proposal-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-5 py-3">
+            <div className="flex flex-col gap-0.5">
+              <h2 id="proposal-heading" className="text-base font-semibold">
+                {HEADING[d.type]}
+              </h2>
+              {open && (d.type === "PRICE_LIST" || d.type === "EVENT") && (
+                <span className="text-xs text-muted-foreground">Dòng tô màu là chỗ khác bảng hiện tại. Sửa trực tiếp trước khi duyệt.</span>
+              )}
+            </div>
+            {edited && <Badge variant="primary">Đã sửa</Badge>}
+          </div>
           {d.type === "PRICE_LIST" && (
-            <PriceDraftEditor draft={content as PriceDraft} current={(d.current as PriceDraft | null) ?? null} editable={open && !pending} onChange={change} />
+            <div className="p-5">
+              <PriceDraftEditor
+                draft={content as PriceDraft}
+                current={(d.current as PriceDraft | null) ?? null}
+                editable={open && pending == null}
+                onChange={change}
+              />
+            </div>
           )}
           {d.type === "EVENT" && (
-            <EventView draft={content as EventDraft} current={(d.current as { events: CurrentEvent[] } | null)?.events ?? []} editable={open && !pending} onChange={change} />
+            <div className="p-5">
+              <EventView
+                draft={content as EventDraft}
+                current={(d.current as { events: CurrentEvent[] } | null)?.events ?? []}
+                editable={open && pending == null}
+                onChange={change}
+              />
+            </div>
           )}
           {d.type === "ADDRESS" && <AddressView draft={content as AddressDraft} current={d.current as AddressCurrent} />}
-          {d.type === "MERGE" && <MergeView draft={content as MergeDraft} current={d.current as { keep: VenueBrief | null; merge: VenueBrief | null }} />}
+          {d.type === "OPENING_HOURS" && (
+            <HoursView
+              draft={content as { hours: { weekday: number; open: string; close: string }[] | null; effectiveFrom: string | null }}
+              current={(d.current as { hours: { weekday: number; open: string; close: string }[] } | null)?.hours ?? []}
+              problems={d.problems}
+            />
+          )}
+          {d.type === "MERGE" && (
+            <MergeView draft={content as MergeDraft} current={d.current as { keep: VenueBrief | null; merge: VenueBrief | null }} />
+          )}
         </section>
       </div>
 
-      {open && (
-        <div className="sticky bottom-0 flex flex-col gap-3 border-t border-zinc-200 bg-white/95 py-3 backdrop-blur dark:border-zinc-800 dark:bg-zinc-950/95">
+      {open ? (
+        <div className="sticky bottom-0 z-10 -mx-4 mt-auto flex flex-col gap-2.5 border-t bg-card/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
           {error && (
-            <FormMessage tone="error">
-              {error.text}
-              {error.problems && (
-                <span className="mt-1 block">
+            <Notice tone="danger" title={error.text}>
+              {error.problems.length > 0 && (
+                <ul className="list-disc pl-4">
                   {error.problems.map((p, i) => (
-                    <span key={i} className="block">
-                      • {p}
-                    </span>
+                    <li key={i}>{p}</li>
                   ))}
-                </span>
+                </ul>
               )}
-            </FormMessage>
+            </Notice>
           )}
           {rejecting ? (
-            <form onSubmit={reject} className="flex flex-wrap items-center gap-2">
-              <input
-                autoFocus
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                maxLength={500}
-                placeholder="Lý do từ chối (bắt buộc), ví dụ: ảnh cũ năm 2024"
-                aria-label="Lý do từ chối"
-                className="min-w-64 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700"
-              />
-              <button type="submit" disabled={pending || note.trim() === ""} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50">
-                Xác nhận từ chối
-              </button>
-              <button type="button" onClick={() => setRejecting(false)} className="text-sm underline">
-                Hủy
-              </button>
+            <form onSubmit={reject}>
+              <Field
+                label={
+                  <>
+                    Lý do từ chối <span className="text-destructive-foreground">*</span>
+                  </>
+                }
+                htmlFor="reject-note"
+              >
+                <div className="flex flex-wrap gap-2">
+                  <Input
+                    ref={noteRef}
+                    id="reject-note"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    onKeyDown={(e) => e.key === "Escape" && setRejecting(false)}
+                    maxLength={500}
+                    placeholder="Ví dụ: ảnh là bảng giá cũ năm 2025"
+                    className="min-w-64 flex-1"
+                  />
+                  <Button type="button" variant="ghost" onClick={() => setRejecting(false)}>
+                    Hủy
+                  </Button>
+                  <Button type="submit" variant="destructive" loading={pending === "reject"} disabled={note.trim() === "" || pending != null}>
+                    Xác nhận từ chối
+                  </Button>
+                </div>
+              </Field>
             </form>
           ) : (
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="button" onClick={approve} disabled={pending} className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:bg-zinc-700 disabled:cursor-wait disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900">
-                {pending ? "Đang xử lý…" : edited ? "Duyệt bản đã sửa" : "Duyệt"}
-              </button>
-              <button type="button" onClick={() => setRejecting(true)} disabled={pending} className="rounded-lg border border-zinc-300 px-4 py-2 text-sm font-semibold hover:bg-zinc-100 dark:border-zinc-700 dark:hover:bg-zinc-800">
-                Từ chối
-              </button>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <span className="mr-auto hidden text-[13px] text-muted-foreground md:inline">
+                Phím tắt: <Kbd>A</Kbd> duyệt · <Kbd>R</Kbd> từ chối · <Kbd>J</Kbd>/<Kbd>K</Kbd> đề xuất tiếp
+              </span>
               {edited && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
                   onClick={() => {
                     setContent(d.content);
                     setEdited(false);
                   }}
-                  className="text-sm text-zinc-500 underline"
+                  disabled={pending != null}
                 >
                   Bỏ thay đổi
-                </button>
+                </Button>
               )}
-              <span className="ml-auto text-xs text-zinc-500">Duyệt áp dụng ngay lên trang quán và ghi nhật ký.</span>
+              <Button variant="outline" className="text-red-700 hover:text-red-800" onClick={() => setRejecting(true)} disabled={pending != null}>
+                Từ chối
+              </Button>
+              <Button onClick={() => void approve()} loading={pending === "approve"} disabled={pending != null}>
+                <Check aria-hidden />
+                {edited ? "Duyệt bản đã sửa" : "Duyệt"}
+              </Button>
             </div>
           )}
         </div>
+      ) : (
+        <div className="pb-12" />
       )}
-    </div>
+    </AdminPage>
   );
 }
 
-type AddressCurrent = { address: string | null; ward: string | null; lat: number | null; lng: number | null };
-
-function AddressView({ draft, current }: { draft: AddressDraft; current: AddressCurrent }) {
-  return (
-    <div className="flex flex-col gap-3 text-sm">
-      <dl className="grid grid-cols-[7rem_1fr] gap-x-3 gap-y-1">
-        <dt className="text-zinc-500">Hiện tại</dt>
-        <dd>{current.address ?? "—"}</dd>
-        <dt className="text-zinc-500">Đề xuất</dt>
-        <dd className="font-medium">{draft.address}</dd>
-        <dt className="text-zinc-500">Phường</dt>
-        <dd>
-          {draft.ward ?? "—"}
-          {draft.wardMatched ? <span className="ml-2 text-emerald-700">khớp phường đã khai</span> : current.ward && <span className="ml-2 text-amber-700">khác phường đã khai ({current.ward})</span>}
-        </dd>
-        <dt className="text-zinc-500">Tọa độ</dt>
-        <dd>
-          {draft.lat.toFixed(6)}, {draft.lng.toFixed(6)}
-          {draft.movedMeters > 0 && <span className="ml-2 text-zinc-500">dịch {Math.round(draft.movedMeters)} m</span>}
-          {draft.approximate && <span className="ml-2 text-amber-700">gần đúng (không tìm thấy số nhà)</span>}
-        </dd>
-        {draft.displayName && (
-          <>
-            <dt className="text-zinc-500">OpenStreetMap</dt>
-            <dd className="text-zinc-500">{draft.displayName}</dd>
-          </>
-        )}
-      </dl>
-      <div className="h-80 overflow-hidden rounded-lg border border-zinc-200 dark:border-zinc-800">
-        <LazyCompareMap
-          before={current.lat != null && current.lng != null ? { lat: current.lat, lng: current.lng, label: "Vị trí hiện tại" } : null}
-          after={{ lat: draft.lat, lng: draft.lng, label: "Đề xuất" }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function MergeView({ draft, current }: { draft: MergeDraft; current: { keep: VenueBrief | null; merge: VenueBrief | null } }) {
-  return (
-    <div className="flex flex-col gap-3 text-sm">
-      <p>
-        Gộp <span className="font-semibold">{draft.mergeName}</span> vào <span className="font-semibold">{draft.keepName}</span>. Quán bị gộp chuyển sang trạng thái “đã gộp”, đường dẫn cũ tự chuyển sang quán giữ lại.
-      </p>
-      <p className="text-zinc-500">
-        {draft.distanceMeters != null && `Cách nhau ${Math.round(draft.distanceMeters)} m · `}
-        Tên giống {Math.round(draft.nameSimilarity * 100)}%{draft.samePhone && " · trùng số điện thoại"}
-        {draft.reason && ` · ${draft.reason}`}
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(
-          [
-            ["Giữ lại", current.keep],
-            ["Gộp vào quán bên cạnh", current.merge],
-          ] as const
-        ).map(([label, v]) => (
-          <div key={label} className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
-            <p className="text-xs font-semibold text-zinc-500 uppercase">{label}</p>
-            {v ? (
-              <dl className="mt-1 flex flex-col gap-0.5">
-                <dt className="sr-only">Tên</dt>
-                <dd className="font-semibold">
-                  <Link href={`/venues/${v.slug}`} target="_blank" className="underline">
-                    {v.name}
-                  </Link>
-                </dd>
-                <dd>{v.address ?? "Chưa có địa chỉ"}</dd>
-                <dd className="text-zinc-500">{v.phone ?? "Chưa có số điện thoại"}</dd>
-                <dd className="text-zinc-500">{v.ownerEmail ? `Chủ quán: ${v.ownerEmail}` : "Chưa có chủ quán"}</dd>
-                {v.status === "MERGED" && <dd className="text-red-600">Đã gộp trước đó</dd>}
-              </dl>
-            ) : (
-              <p className="text-zinc-500">Không còn tồn tại.</p>
-            )}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
+function Kbd({ children }: { children: React.ReactNode }) {
+  return <kbd className="mx-0.5 rounded-sm border border-b-2 bg-card px-1.5 py-px font-sans text-[11px] font-medium text-foreground">{children}</kbd>;
 }

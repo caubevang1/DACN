@@ -38,6 +38,12 @@ public class User {
     @Column(name = "telegram_chat_id")
     private Long telegramChatId;
 
+    @Column(name = "telegram_username", insertable = false, updatable = false)
+    private String telegramUsername;
+
+    @Column(name = "password_changed_at")
+    private OffsetDateTime passwordChangedAt;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;
 
@@ -64,8 +70,18 @@ public class User {
         return passwordHash;
     }
 
-    public void setPasswordHash(String passwordHash) {
+    /** Sets a new password and records when it changed. */
+    public void changePassword(String passwordHash, OffsetDateTime at) {
         this.passwordHash = passwordHash;
+        this.passwordChangedAt = at;
+    }
+
+    public OffsetDateTime getPasswordChangedAt() {
+        return passwordChangedAt;
+    }
+
+    public String getTelegramUsername() {
+        return telegramUsername;
     }
 
     public String getDisplayName() {
@@ -86,10 +102,6 @@ public class User {
 
     public String getRole() {
         return role;
-    }
-
-    public boolean isAdmin() {
-        return ROLE_ADMIN.equals(role);
     }
 
     public Long getTelegramChatId() {

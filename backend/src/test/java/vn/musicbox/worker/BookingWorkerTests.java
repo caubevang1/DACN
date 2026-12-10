@@ -82,7 +82,7 @@ class BookingWorkerTests {
     @AfterEach
     void cleanUp() {
         clock.reset();
-        owner.sql("DELETE FROM bookings WHERE room_id = ?").param(room).update();
+        owner.sql("DELETE FROM bookings WHERE room_id IN (SELECT id FROM rooms WHERE venue_id = ?)").param(venue).update();
         owner.sql("DELETE FROM notifications WHERE user_id IN (?, ?)").params(ownerId, customerId).update();
         owner.sql("DELETE FROM push_subscriptions WHERE user_id = ?").param(customerId).update();
         owner.sql("""
@@ -104,6 +104,10 @@ class BookingWorkerTests {
         tick();
         assertThat(count(ownerId, "BOOKING_REMINDER")).isZero();
         assertThat(status(finished)).isEqualTo("COMPLETED");
+        assertThat(count(customerId, "BOOKING_COMPLETED")).isEqualTo(1);       // a thank-you in the app only
+        assertThat(lastContent(customerId)).contains("Cảm ơn bạn đã hát").contains("đã hoàn thành");
+        assertThat(jdbc.sql("SELECT channel_status::text FROM notifications WHERE user_id = ? AND type = 'BOOKING_COMPLETED'")
+                .param(customerId).query(String.class).single()).isEqualTo("{}");
 
         clock.set(LocalDateTime.of(2026, 12, 10, 10, 10));
         tick();
@@ -125,6 +129,30 @@ class BookingWorkerTests {
         // the worker still cannot touch anything but status and reason
         assertThatThrownBy(() -> jdbc.sql("UPDATE bookings SET price_total = 0 WHERE id = ?").param(pending).update())
                 .isInstanceOf(DataAccessException.class).hasStackTraceContaining("permission denied");
+    }
+
+    @Test
+    void roomsBookedTogetherAreRemindedAndExpiredOnce() {
+        long type = owner.sql("SELECT room_type_id FROM rooms WHERE id = ?").param(room).query(Long.class).single();
+        long room2 = owner.sql("INSERT INTO rooms (venue_id, room_type_id, name) VALUES (?, ?, 'Phòng 2') RETURNING id")
+                .params(venue, type).query(Long.class).single();
+        UUID request = UUID.randomUUID();
+        long a = booking(room, request, "2026-12-10T19:00:00+07:00", "2026-12-10T21:00:00+07:00");
+        long b = booking(room2, request, "2026-12-10T20:00:00+07:00", "2026-12-10T22:00:00+07:00");
+
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 10));
+        tick();
+        tick();
+        assertThat(count(ownerId, "BOOKING_REMINDER")).isEqualTo(1);
+        assertThat(lastContent(ownerId)).contains("Phòng 1 (Couple box) 19:00–21:00, Phòng 2 (Couple box) 20:00–22:00");
+
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 15));
+        tick();
+        assertThat(status(a)).isEqualTo("CANCELLED:EXPIRED");
+        assertThat(status(b)).isEqualTo("CANCELLED:EXPIRED");
+        assertThat(count(customerId, "BOOKING_CANCELLED")).isEqualTo(1);
+        assertThat(count(ownerId, "BOOKING_CANCELLED")).isEqualTo(1);
+        assertThat(lastContent(customerId)).contains("Phòng 1").contains("Phòng 2").contains("đã tự hủy");
     }
 
     @Test
@@ -160,12 +188,12 @@ class BookingWorkerTests {
                 }));
         SendNotificationHandler handler = new SendNotificationHandler(jdbc, channels, JSON);
 
-        assertThatThrownBy(() -> handler.deliver(id, ch -> true))
+        assertThatThrownBy(() -> handler.deliver(id))
                 .isInstanceOfSatisfying(JobFailedException.class, e -> assertThat(e.retryable()).isTrue());
         assertThat(channelStatus(id)).isEqualTo(Map.of("a", "SENT", "b", "SKIPPED", "c", "FAILED"));
 
         cFails[0] = false;
-        handler.deliver(id, ch -> true);
+        handler.deliver(id);
         assertThat(channelStatus(id)).isEqualTo(Map.of("a", "SENT", "b", "SKIPPED", "c", "SENT"));
         assertThat(aCalls).hasValue(1);
         assertThat(cCalls).hasValue(2);
@@ -221,17 +249,20 @@ class BookingWorkerTests {
                 .params(java.time.OffsetDateTime.parse("2026-12-10T10:15:00+07:00"), customerId).update();
         owner.sql("UPDATE users SET telegram_chat_id = 555 WHERE id = ?").param(ownerId).update();
 
-        assertThat(linker.handle(555, "/start MaHopLe123")).hasValueSatisfying(r -> assertThat(r).contains("Đã liên kết"));
+        assertThat(linker.handle(555, "khach_hn", "/start MaHopLe123"))
+                .hasValueSatisfying(r -> assertThat(r).contains("Đã liên kết"));
         assertThat(chat(customerId)).isEqualTo(555L);
+        assertThat(owner.sql("SELECT telegram_username FROM users WHERE id = ?").param(customerId).query(String.class).single())
+                .isEqualTo("khach_hn");
         assertThat(chat(ownerId)).isNull();            // a chat belongs to one account
-        assertThat(linker.handle(555, "/start MaHopLe123"))
+        assertThat(linker.handle(555, null, "/start MaHopLe123"))
                 .hasValueSatisfying(r -> assertThat(r).contains("không hợp lệ"));
 
         owner.sql("UPDATE users SET telegram_link_code = 'HetHan456', telegram_link_expires_at = ? WHERE id = ?")
                 .params(java.time.OffsetDateTime.parse("2026-12-10T09:59:00+07:00"), ownerId).update();
-        assertThat(linker.handle(777, "/start HetHan456")).hasValueSatisfying(r -> assertThat(r).contains("hết hạn"));
+        assertThat(linker.handle(777, null, "/start HetHan456")).hasValueSatisfying(r -> assertThat(r).contains("hết hạn"));
         assertThat(chat(ownerId)).isNull();
-        assertThat(linker.handle(777, "xin chào")).hasValueSatisfying(r -> assertThat(r).contains("Kết nối Telegram"));
+        assertThat(linker.handle(777, null, "xin chào")).hasValueSatisfying(r -> assertThat(r).contains("Kết nối Telegram"));
     }
 
     // ---------------------------------------------------------------- helpers
@@ -264,6 +295,19 @@ class BookingWorkerTests {
                         coalesce(CAST(? AS timestamptz), now()))
                 RETURNING id""")
                 .params(room, customerId, start, end, status, pending ? createdAt : null, createdAt)
+                .query(Long.class).single();
+    }
+
+    /** A pending booking of a request, made at 10:00. */
+    private long booking(long roomId, UUID request, String start, String end) {
+        return owner.sql("""
+                INSERT INTO bookings (room_id, user_id, kind, period, status, expires_at, price_total, contact_phone,
+                                      created_at, request_id)
+                VALUES (?, ?, 'ONLINE', tstzrange(CAST(? AS timestamptz), CAST(? AS timestamptz), '[)'), 'PENDING',
+                        CAST('2026-12-10T10:15:00+07:00' AS timestamptz), 100000, '0912345678',
+                        CAST('2026-12-10T10:00:00+07:00' AS timestamptz), ?)
+                RETURNING id""")
+                .params(roomId, customerId, start, end, request)
                 .query(Long.class).single();
     }
 

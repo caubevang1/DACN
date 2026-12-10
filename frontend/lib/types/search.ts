@@ -19,6 +19,8 @@ export type ParseResult = {
   filters: SearchFilters;
   understood: SearchChip[];
   method: "RULES" | "AI" | "KEYWORD";
+  /** rules-only reading (ai=false) with words left over that the AI may still understand */
+  partial: boolean;
 };
 
 /** A sentence search shown above the results ("Đã hiểu: ..."). */

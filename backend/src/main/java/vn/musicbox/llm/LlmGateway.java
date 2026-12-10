@@ -21,7 +21,8 @@ public interface LlmGateway {
 
     PriceListResult readPriceList(ImageInput image, VenueContext venue);
 
-    PostResult readPost(String text, ImageInput image, VenueContext venue);
+    /** {@code images}: the post's images in order, possibly none. */
+    PostResult readPost(String text, List<ImageInput> images, VenueContext venue);
 
     DuplicateVerdict judgeDuplicate(VenueBrief a, VenueBrief b, double distanceMeters);
 

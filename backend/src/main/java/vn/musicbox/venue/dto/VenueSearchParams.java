@@ -2,6 +2,7 @@ package vn.musicbox.venue.dto;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 
@@ -27,8 +28,22 @@ public record VenueSearchParams(
         @DecimalMin(value = "0.1", message = "Bán kính tối thiểu 0,1 km") @DecimalMax(value = "20", message = "Bán kính tối đa 20 km")
         Double radiusKm,
 
-        @Size(max = 100)
-        String ward,
+        /** Map viewport (south-west / north-east corners) for "search as the map moves". */
+        @DecimalMin(value = "-90", message = "Khung bản đồ không hợp lệ") @DecimalMax(value = "90", message = "Khung bản đồ không hợp lệ")
+        Double north,
+
+        @DecimalMin(value = "-90", message = "Khung bản đồ không hợp lệ") @DecimalMax(value = "90", message = "Khung bản đồ không hợp lệ")
+        Double south,
+
+        @DecimalMin(value = "-180", message = "Khung bản đồ không hợp lệ") @DecimalMax(value = "180", message = "Khung bản đồ không hợp lệ")
+        Double east,
+
+        @DecimalMin(value = "-180", message = "Khung bản đồ không hợp lệ") @DecimalMax(value = "180", message = "Khung bản đồ không hợp lệ")
+        Double west,
+
+        /** Any of these wards (repeat the parameter: ward=A&ward=B) */
+        @Size(max = 50, message = "Chọn tối đa 50 phường")
+        List<@Size(max = 100) String> ward,
 
         @Min(value = 1, message = "Số người tối thiểu là 1") @Max(value = 50, message = "Số người tối đa là 50")
         Integer people,
@@ -50,6 +65,16 @@ public record VenueSearchParams(
 
         Boolean openNow,
 
+        /** A promotion running today */
+        Boolean promotion,
+
+        /** Opens past midnight on some day */
+        Boolean overnight,
+
+        /** Venues of one chain (slug) */
+        @Size(max = 100)
+        String chain,
+
         @Pattern(regexp = "relevance|distance|price|name", message = "Cách sắp xếp không hợp lệ")
         String sort,
 
@@ -65,6 +90,10 @@ public record VenueSearchParams(
         return lat != null && lng != null;
     }
 
+    public boolean hasBounds() {
+        return north != null && south != null && east != null && west != null;
+    }
+
     public boolean hasTimeWindow() {
         return from != null && to != null;
     }
@@ -72,6 +101,17 @@ public record VenueSearchParams(
     @AssertTrue(message = "Cần nhập cả vĩ độ và kinh độ")
     public boolean isPointComplete() {
         return (lat == null) == (lng == null);
+    }
+
+    @AssertTrue(message = "Khung bản đồ cần đủ bốn cạnh, cạnh bắc lớn hơn cạnh nam và cạnh đông lớn hơn cạnh tây")
+    public boolean isBoundsValid() {
+        boolean none = north == null && south == null && east == null && west == null;
+        return none || (hasBounds() && north > south && east > west);
+    }
+
+    @AssertTrue(message = "Không dùng cùng lúc khung bản đồ và tìm quanh một vị trí")
+    public boolean isAreaUnambiguous() {
+        return !(hasBounds() && hasPoint());
     }
 
     @AssertTrue(message = "Cần nhập cả giờ bắt đầu và giờ kết thúc")

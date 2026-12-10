@@ -2,7 +2,20 @@
 
 import type { PriceDraft, SourceBrief } from "@/lib/types/pipeline";
 
-export type OwnedVenue = { id: number; name: string; slug: string; status: string; awaiting: number };
+/** awaiting: changes from the owner's posts to confirm; todayBookings / pendingBookings: bookings starting today / waiting for the venue. */
+export type OwnedVenue = {
+  id: number;
+  name: string;
+  slug: string;
+  status: string;
+  address: string | null;
+  awaiting: number;
+  todayBookings: number;
+  pendingBookings: number;
+  activeRooms: number;
+  totalRooms: number;
+  avatarUrl: string | null;
+};
 
 export type RequestStatus = "PENDING" | "APPROVED" | "REJECTED" | "DONE";
 export type RemovalScope = "VENUE" | "PRICE_LIST" | "EVENTS" | "OTHER";
@@ -30,15 +43,29 @@ export type RequestRow = {
   userEmail: string;
   userName: string;
   userPhone: string | null;
+  /** Venues the requester already owns */
+  userVenues: number;
   requesterIsOwner: boolean;
   scope: RemovalScope | null;
   message: string | null;
-  hasEvidence: boolean;
+  /** claims only: why the requester manages the venue */
+  role: ClaimRole | null;
+  /** files attached, 0 to 5 */
+  evidenceCount: number;
   status: RequestStatus;
   reviewNote: string | null;
   reviewerEmail: string | null;
   createdAt: string;
   reviewedAt: string | null;
+};
+
+export type ClaimRole = "OWNER" | "MANAGER" | "FANPAGE" | "OTHER";
+
+export const CLAIM_ROLE_LABEL: Record<ClaimRole, string> = {
+  OWNER: "Chủ quán",
+  MANAGER: "Quản lý",
+  FANPAGE: "Quản trị fanpage",
+  OTHER: "Lý do khác",
 };
 
 export type RequestPage = { items: RequestRow[]; pending: number };
@@ -52,6 +79,8 @@ export type OwnerVenueData = {
   slug: string;
   name: string;
   dataVersion: number;
+  /** the owner's switch: the "Đặt phòng" button shows on the venue page */
+  onlineBooking: boolean;
   openingHours: HourView[];
   roomTypes: RoomTypeView[];
   rooms: RoomView[];
@@ -63,7 +92,7 @@ export type OwnerVenueData = {
 
 export type AwaitingRow = {
   id: number;
-  type: "PRICE_LIST" | "EVENT";
+  type: "PRICE_LIST" | "EVENT" | "OPENING_HOURS";
   summary: string | null;
   sourceId: number | null;
   createdAt: string;
@@ -110,6 +139,9 @@ export type ConfirmDetail = {
   currentPrice: PriceDraft | null;
   proposedPrice: PriceDraft | null;
   event: Record<string, unknown> | null;
+  /** opening hours proposals: the week now and the week read from the post */
+  currentHours: HourView[] | null;
+  proposedHours: HourView[] | null;
   problems: string[];
 };
 

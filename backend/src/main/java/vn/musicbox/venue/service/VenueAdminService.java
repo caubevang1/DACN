@@ -26,6 +26,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
 import vn.musicbox.shared.audit.AuditService;
 import vn.musicbox.shared.exception.ApiException;
+import vn.musicbox.venue.dto.AdminVenueDtos.AdminVenueFilter;
 import vn.musicbox.venue.dto.AdminVenueDtos.AdminVenuePage;
 import vn.musicbox.venue.dto.AdminVenueDtos.ChainOption;
 import vn.musicbox.venue.dto.AdminVenueDtos.CreatedRow;
@@ -46,18 +47,23 @@ public class VenueAdminService {
     static final int MAX_IMPORT_ROWS = 1000;
 
     private final VenueWriteRepository venues;
+    private final VenueAvatarService avatars;
     private final AuditService audit;
     private final Validator validator;
 
-    public VenueAdminService(VenueWriteRepository venues, AuditService audit, Validator validator) {
+    public VenueAdminService(VenueWriteRepository venues, VenueAvatarService avatars, AuditService audit,
+            Validator validator) {
         this.venues = venues;
+        this.avatars = avatars;
         this.audit = audit;
         this.validator = validator;
     }
 
     @Transactional(readOnly = true)
-    public AdminVenuePage list(String q, String status, int page, int size) {
-        return venues.list(blankToNull(q), blankToNull(status), page, size);
+    public AdminVenuePage list(String q, String status, String ward, boolean missingLocation, boolean hasOwner, int page,
+            int size) {
+        return venues.list(new AdminVenueFilter(blankToNull(q), blankToNull(status), blankToNull(ward), missingLocation,
+                hasOwner), page, size);
     }
 
     @Transactional(readOnly = true)
@@ -75,7 +81,7 @@ public class VenueAdminService {
         VenueValues values = values(form, "ACTIVE");
         String slug = uniqueSlug(form.name(), Set.of());
         long id = venues.insert(slug, values);
-        venues.setFanpage(id, blankToNull(form.fanpageUrl()));
+        setFanpage(id, form.fanpageUrl());
         VenueEditView created = get(id);
         audit.record(actorId, "VENUE_CREATED", "venue", id, null, snapshot(created));
         return created;
@@ -95,7 +101,7 @@ public class VenueAdminService {
             throw ApiException.conflict("VENUE_VERSION_CONFLICT",
                     "Dữ liệu quán vừa được người khác sửa, vui lòng tải lại trang");
         }
-        venues.setFanpage(id, blankToNull(form.fanpageUrl()));
+        setFanpage(id, form.fanpageUrl());
         VenueEditView after = get(id);
         Map<String, Object> b = snapshot(before);
         Map<String, Object> a = snapshot(after);
@@ -109,6 +115,26 @@ public class VenueAdminService {
         });
         audit.record(actorId, "VENUE_UPDATED", "venue", id, changedBefore, changedAfter);
         return after;
+    }
+
+    /** Shows, hides or closes a venue (bulk action of the venue list). */
+    @Transactional
+    public void setStatus(long actorId, long id, String status) {
+        VenueEditView before = get(id);
+        if ("MERGED".equals(before.status())) {
+            throw ApiException.conflict("VENUE_MERGED", "Quán đã được gộp vào quán khác, không sửa được");
+        }
+        if (status.equals(before.status())) {
+            throw ApiException.conflict("VENUE_STATUS_UNCHANGED", "Quán đã ở trạng thái này");
+        }
+        venues.setStatus(id, status).orElseThrow(() -> ApiException.conflict("VENUE_VERSION_CONFLICT",
+                "Dữ liệu quán vừa được người khác sửa, vui lòng tải lại trang"));
+        audit.record(actorId, "VENUE_UPDATED", "venue", id, Map.of("status", before.status()), Map.of("status", status));
+    }
+
+    /** Fanpage plus its picture: the old page's picture is dropped and the new one fetched. */
+    private void setFanpage(long venueId, String pageUrl) {
+        avatars.fanpageChanged(venueId, venues.setFanpage(venueId, blankToNull(pageUrl)));
     }
 
     /** CSV import: the first pass validates every row; only without errors and not a dry run is the whole file written in one transaction. */
@@ -133,12 +159,13 @@ public class VenueAdminService {
                 form = new VenueForm(col(r, "name"), col(r, "address"), col(r, "ward"), number(r, "lat"),
                         number(r, "lng"), col(r, "phone"), null, null, col(r, "fanpage"), null, null);
             } catch (NumberFormatException e) {
-                errors.add(new RowError(line, "Tọa độ phải là số (dùng dấu chấm thập phân)"));
+                errors.add(new RowError(line, col(r, "name"), col(r, "address"), col(r, "ward"),
+                        "Tọa độ phải là số (dùng dấu chấm thập phân)"));
                 continue;
             }
             List<String> problems = violations(form);
             if (!problems.isEmpty()) {
-                errors.add(new RowError(line, String.join("; ", problems)));
+                errors.add(new RowError(line, form.name(), form.address(), form.ward(), String.join("; ", problems)));
                 continue;
             }
             String key = Slugs.normalize(form.name()) + "|" + Slugs.normalize(Objects.requireNonNullElse(form.address(), ""));
@@ -171,10 +198,12 @@ public class VenueAdminService {
         }
 
         List<CreatedRow> created = planned.stream()
-                .map(p -> new CreatedRow(p.line(), p.form().name(), p.slug(), p.chainName(), p.newChain()))
+                .map(p -> new CreatedRow(p.line(), p.form().name(), p.slug(), p.form().address(), p.form().ward(),
+                        p.chainName(), p.newChain(), p.form().lat() != null && p.form().lng() != null))
                 .toList();
         ImportReport report = new ImportReport(dryRun, records.size(), created, skipped, errors);
-        if (dryRun || !errors.isEmpty()) {
+        // rows with errors are left out; the valid ones are imported
+        if (dryRun || planned.isEmpty()) {
             return report;
         }
 
@@ -189,11 +218,12 @@ public class VenueAdminService {
             VenueForm f = p.form();
             long id = venues.insert(p.slug(), new VenueValues(f.name().trim(), blankToNull(f.address()),
                     blankToNull(f.ward()), f.lat(), f.lng(), normalizePhone(f.phone()), "ACTIVE", chainId, 60));
-            venues.setFanpage(id, blankToNull(f.fanpageUrl()));
+            setFanpage(id, f.fanpageUrl());
         }
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("created", created.size());
         summary.put("skipped", skipped.size());
+        summary.put("errors", errors.size());
         summary.put("slugs", created.stream().map(CreatedRow::slug).toList());
         audit.record(actorId, "VENUE_IMPORTED", "venue", null, null, summary);
         return report;

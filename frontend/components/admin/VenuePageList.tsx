@@ -1,28 +1,54 @@
 "use client";
 
+import { DownloadCloud, ImageDown, Plug, RefreshCw, Rss, Search } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { AdminPage } from "@/components/admin/AdminPage";
+import { BulkBar, RowBox, SelectAllBox } from "@/components/admin/bulk/BulkBar";
+import { BulkReportDialog } from "@/components/admin/bulk/BulkReportDialog";
+import { useBulkAction } from "@/components/admin/bulk/useBulkAction";
+import { useSelection } from "@/components/admin/bulk/useSelection";
+import { EmptyState } from "@/components/common/EmptyState";
+import { PillGroup } from "@/components/common/PillGroup";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { VenueThumb } from "@/components/common/VenueThumb";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
-import { formatDateTime, JOB_STATUS_LABEL, type VenuePageRow } from "@/lib/types/pipeline";
+import { formatDateTime, type VenuePageRow } from "@/lib/types/pipeline";
+import { jobStatus } from "@/lib/ui/status";
 
-/** Fanpages collected twice a day by the worker: last run, posts collected, "collect now". */
+const inFlight = (r: VenuePageRow) => r.lastJobStatus === "PENDING" || r.lastJobStatus === "RUNNING";
+
+type View = "all" | "failed" | "quiet";
+const VIEWS: Record<View, (r: VenuePageRow) => boolean> = {
+  all: () => true,
+  failed: (r) => r.lastJobStatus === "FAILED",
+  quiet: (r) => r.posts30d === 0,
+};
+
+/** Fanpages collected twice a day by the worker: last run, posts collected, "collect now" per page, for the ticked pages or for all. */
 export default function VenuePageList() {
   const { authRequest } = useAuth();
   const [rows, setRows] = useState<VenuePageRow[] | null>(null);
   const [filter, setFilter] = useState("");
+  const [view, setView] = useState<View>("all");
   const [reload, setReload] = useState(0);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [busy, setBusy] = useState<number | "all" | "avatars" | null>(null);
 
-  const running = rows?.some((r) => r.lastJobStatus === "PENDING" || r.lastJobStatus === "RUNNING") ?? false;
+  const running = rows?.some(inFlight) ?? false;
 
   useEffect(() => {
     let cancelled = false;
     const load = () =>
       authRequest<VenuePageRow[]>("/admin/venue-pages")
         .then((r) => !cancelled && setRows(r))
-        .catch(() => {});
+        .catch(() => !cancelled && setRows((r) => r ?? []));
     void load();
     // follow a run in progress (an Apify run takes up to a few minutes)
     const timer = running ? setInterval(load, 5000) : undefined;
@@ -34,120 +60,279 @@ export default function VenuePageList() {
 
   async function crawl(row: VenuePageRow) {
     setBusy(row.id);
-    setMessage(null);
     try {
       await authRequest(`/admin/venue-pages/${row.id}/crawl`, { method: "POST" });
-      setMessage({ ok: true, text: `Đã xếp lịch thu thập fanpage của ${row.venueName}.` });
+      toast.success(`Đã xếp lịch thu thập fanpage của ${row.venueName}.`);
       setReload((r) => r + 1);
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof ApiError ? e.message : "Không xếp lịch được" });
+      toast.error(e instanceof ApiError ? e.message : "Không xếp lịch được");
     } finally {
       setBusy(null);
     }
   }
 
+  /** Queues a job for every eligible page; {@code done} words the toast from the counts. */
+  async function queueAll(kind: "all" | "avatars", path: string, done: (queued: number, pages: number) => string) {
+    setBusy(kind);
+    try {
+      const r = await authRequest<{ queued: number; pages: number }>(path, { method: "POST" });
+      toast.success(done(r.queued, r.pages));
+      setReload((n) => n + 1);
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : "Không xếp lịch được");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const crawlAll = () =>
+    queueAll("all", "/admin/venue-pages/crawl-all", (queued, pages) =>
+      queued > 0 ? `Đã xếp lịch ${queued}/${pages} fanpage.` : "Mọi fanpage đều đang được thu thập hoặc vừa thu thập xong.",
+    );
+
+  const fetchAvatars = () =>
+    queueAll("avatars", "/admin/venue-pages/avatars", (queued, pages) =>
+      queued > 0
+        ? `Đã xếp lịch lấy ảnh cho ${queued}/${pages} fanpage, ảnh hiện sau ít phút.`
+        : pages === 0
+          ? "Không có fanpage nào cần lấy ảnh (quán đã có ảnh tải lên)."
+          : "Vừa yêu cầu lấy ảnh, vui lòng đợi một phút.",
+    );
+
   const needle = filter.trim().toLowerCase();
-  const shown = (rows ?? []).filter(
-    (r) => !needle || r.venueName.toLowerCase().includes(needle) || r.pageUrl.toLowerCase().includes(needle),
+  const shown = useMemo(
+    () =>
+      (rows ?? []).filter(
+        (r) => VIEWS[view](r) && (!needle || r.venueName.toLowerCase().includes(needle) || r.pageUrl.toLowerCase().includes(needle)),
+      ),
+    [rows, needle, view],
+  );
+  const ids = useMemo(() => shown.map((r) => r.id), [shown]);
+  const names = useMemo(() => new Map(shown.map((r) => [r.id, r.venueName])), [shown]);
+  const selection = useSelection(ids);
+  const { clear } = selection;
+  const bulk = useBulkAction(
+    useCallback(() => {
+      clear();
+      setReload((n) => n + 1);
+    }, [clear]),
   );
 
   return (
-    <div className="flex flex-col gap-4">
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        Worker tự lấy bài mới trên fanpage của các quán đang hiển thị lúc 07:30 và 19:30 (cần APIFY_TOKEN), chỉ đọc bài
-        của trang, không đọc bình luận. Bài có giá hoặc ưu đãi thành đề xuất ở trang Đề xuất. Sửa đường dẫn fanpage trong
-        trang sửa quán.
+    <AdminPage
+      title="Fanpage"
+      description={
+        rows ? (
+          <>
+            <span className="tabular-nums">{rows.length}</span> fanpage đang theo dõi · thu thập tự động lúc 07:30 và 19:30
+          </>
+        ) : undefined
+      }
+      actions={
+        <>
+          <Button variant="outline" size="sm" onClick={() => void fetchAvatars()} loading={busy === "avatars"} disabled={busy != null}>
+            <ImageDown aria-hidden />
+            Lấy ảnh đại diện
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void crawlAll()} loading={busy === "all"} disabled={busy != null}>
+            <DownloadCloud aria-hidden />
+            Thu thập tất cả
+          </Button>
+        </>
+      }
+    >
+      <p className="max-w-3xl text-[13px] text-muted-foreground">
+        Worker chỉ đọc bài của trang (không đọc bình luận) và cần APIFY_TOKEN. Bài có giá hoặc ưu đãi thành đề xuất ở trang Đề xuất. Sửa đường dẫn
+        fanpage trong trang sửa quán.
       </p>
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Lọc theo tên quán hoặc đường dẫn…"
-          aria-label="Lọc fanpage"
-          className="w-72 rounded-lg border border-zinc-300 bg-transparent px-3 py-1.5 dark:border-zinc-700"
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative w-full sm:w-80">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Lọc theo tên quán hoặc đường dẫn…"
+            aria-label="Lọc fanpage"
+            className="h-9 pl-9"
+          />
+        </div>
+        <PillGroup
+          value={view}
+          onChange={setView}
+          label="Lọc fanpage theo tình trạng"
+          size="sm"
+          options={[
+            { value: "all", label: "Tất cả" },
+            { value: "failed", label: `Có lỗi (${rows?.filter(VIEWS.failed).length ?? 0})` },
+            { value: "quiet", label: `Không có bài 30 ngày (${rows?.filter(VIEWS.quiet).length ?? 0})` },
+          ]}
         />
-        <span className="text-zinc-500">{rows ? `${shown.length}/${rows.length} trang` : "Đang tải…"}</span>
-        <button type="button" onClick={() => setReload((r) => r + 1)} className="ml-auto underline">
-          Tải lại
-        </button>
+        {rows && (needle || view !== "all") && (
+          <span className="text-[13px] text-muted-foreground tabular-nums">
+            {shown.length}/{rows.length} trang
+          </span>
+        )}
+        <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setReload((r) => r + 1)}>
+          <RefreshCw aria-hidden />
+          Làm mới
+        </Button>
       </div>
-      {message && (
-        <p role={message.ok ? "status" : "alert"} className={`text-sm ${message.ok ? "text-green-700 dark:text-green-400" : "text-red-600"}`}>
-          {message.text}
-        </p>
-      )}
-      <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-        <table className="w-full text-sm">
-          <thead className="bg-zinc-50 text-left text-zinc-500 dark:bg-zinc-900">
-            <tr>
-              <th className="px-3 py-2 font-medium">Quán · fanpage</th>
-              <th className="px-3 py-2 font-medium">Bài mới nhất</th>
-              <th className="px-3 py-2 font-medium">Bài 30 ngày</th>
-              <th className="px-3 py-2 font-medium">Lần thu thập cuối</th>
-              <th className="px-3 py-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {shown.map((r) => {
-              const active = r.venueStatus === "ACTIVE";
-              const inFlight = r.lastJobStatus === "PENDING" || r.lastJobStatus === "RUNNING";
-              return (
-                <tr key={r.id} className="border-t border-zinc-100 align-top dark:border-zinc-800">
-                  <td className="px-3 py-2">
-                    <Link href={`/venues/${r.venueSlug}`} className="font-medium hover:underline">
-                      {r.venueName}
-                    </Link>
-                    {!active && <span className="ml-2 text-xs text-zinc-500">(không hiển thị)</span>}
-                    {r.connected && <span className="ml-2 text-xs text-zinc-500">(đã kết nối Graph API)</span>}
-                    <div className="max-w-xs truncate text-xs">
-                      <a href={r.pageUrl} target="_blank" rel="noopener noreferrer nofollow" className="text-zinc-500 underline">
-                        {r.pageUrl}
-                      </a>
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 whitespace-nowrap">{r.lastPostAt ? formatDateTime(r.lastPostAt) : r.lastJobStatus ? "Chưa có bài" : "Chưa thu thập"}</td>
-                  <td className="px-3 py-2">{r.posts30d}</td>
-                  <td className="max-w-sm px-3 py-2">
-                    {r.lastJobStatus ? (
-                      <>
-                        <span className={r.lastJobStatus === "FAILED" ? "font-medium text-red-600" : ""}>
-                          {JOB_STATUS_LABEL[r.lastJobStatus]}
-                        </span>
-                        <span className="text-xs text-zinc-500"> · {formatDateTime(r.lastJobAt)}</span>
-                        {r.lastJobError && (
-                          <div className="text-xs break-words text-zinc-600 dark:text-zinc-400">{r.lastJobError}</div>
-                        )}
-                      </>
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    {active && (
-                      <button
-                        type="button"
-                        disabled={busy === r.id || inFlight}
-                        onClick={() => crawl(r)}
-                        className="rounded-lg border border-zinc-300 px-3 py-1 font-medium whitespace-nowrap hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                      >
-                        {inFlight ? "Đang thu thập…" : "Thu thập ngay"}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-            {rows && shown.length === 0 && (
-              <tr>
-                <td colSpan={5} className="px-3 py-6 text-center text-zinc-500">
-                  Không có fanpage nào.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <div className="overflow-x-auto">
+          <Table className="min-w-[880px]">
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-10">
+                  <SelectAllBox selection={selection} label="Chọn mọi fanpage đang hiện" />
+                </TableHead>
+                <TableHead className="w-[30%]">Quán · fanpage</TableHead>
+                <TableHead className="w-[24%]">Bài mới nhất</TableHead>
+                <TableHead className="w-[10%]">Bài 30 ngày</TableHead>
+                <TableHead className="w-[24%]">Lần thu thập cuối</TableHead>
+                <TableHead className="w-[12%]">
+                  <span className="sr-only">Thao tác</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows === null &&
+                Array.from({ length: 5 }, (_, i) => (
+                  <TableRow key={i}>
+                    <TableCell colSpan={6}>
+                      <Skeleton className="h-8 w-full" />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              {shown.map((r) => {
+                const active = r.venueStatus === "ACTIVE";
+                const flying = inFlight(r);
+                return (
+                  <TableRow key={r.id} className="align-top" data-state={selection.has(r.id) ? "selected" : undefined}>
+                    <TableCell>
+                      <RowBox selection={selection} id={r.id} label={`Chọn fanpage ${r.venueName}`} />
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-start gap-3">
+                        <VenueThumb name={r.venueName} src={r.avatarUrl} muted={!active} className="size-9 rounded-md text-xs" />
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <span className="flex flex-wrap items-center gap-1.5">
+                            <Link href={`/venues/${r.venueSlug}`} className="font-medium hover:text-primary hover:underline">
+                              {r.venueName}
+                            </Link>
+                            {!active && <Badge variant="neutral">Không hiển thị</Badge>}
+                            {r.connected && (
+                              <Badge variant="info">
+                                <Plug aria-hidden />
+                                Graph API
+                              </Badge>
+                            )}
+                          </span>
+                          <a
+                            href={r.pageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer nofollow"
+                            className="max-w-xs truncate text-xs text-primary hover:underline"
+                          >
+                            {r.pageUrl.replace(/^https?:\/\/(www\.)?/, "")}
+                          </a>
+                        </div>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      {r.lastPostAt ? (
+                        <div className="flex flex-col gap-0.5">
+                          <span className="line-clamp-2 text-[13px]">{r.latestPostText ?? "Bài không có chữ"}</span>
+                          <span className="text-xs text-muted-foreground tabular-nums">{formatDateTime(r.lastPostAt)}</span>
+                        </div>
+                      ) : (
+                        <span className="text-[13px] text-muted-foreground">{r.lastJobStatus ? "Chưa có bài" : "Chưa thu thập"}</span>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <b className={r.posts30d === 0 ? "font-semibold text-muted-foreground tabular-nums" : "font-semibold tabular-nums"}>
+                        {r.posts30d}
+                      </b>
+                    </TableCell>
+                    <TableCell>
+                      {r.lastJobStatus ? (
+                        <div className="flex flex-col items-start gap-1">
+                          <span className="flex items-center gap-2">
+                            <StatusBadge status={jobStatus(r.lastJobStatus)} />
+                            <span className="text-xs text-muted-foreground tabular-nums">{formatDateTime(r.lastJobAt)}</span>
+                          </span>
+                          {r.lastJobError && <span className="line-clamp-2 text-xs text-destructive-foreground">{r.lastJobError}</span>}
+                        </div>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {active && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void crawl(r)}
+                          loading={busy === r.id}
+                          disabled={flying || busy != null}
+                          aria-label={`Thu thập ngay fanpage ${r.venueName}`}
+                        >
+                          {flying ? "Đang thu thập…" : "Thu thập ngay"}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </div>
+        {rows && shown.length === 0 && (
+          <EmptyState
+            icon={Rss}
+            title={needle ? "Không có fanpage nào khớp." : "Chưa có fanpage nào."}
+            description="Thêm đường dẫn fanpage trong trang sửa quán."
+          />
+        )}
       </div>
-    </div>
+
+      <BulkBar selection={selection} noun="fanpage">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            void bulk.run(
+              "avatars",
+              "/admin/venue-pages/bulk-avatars",
+              { ids: selection.selected },
+              { done: (n) => `Đã xếp lịch lấy ảnh cho ${n} fanpage, ảnh hiện sau ít phút.`, names },
+            )
+          }
+          loading={bulk.pending === "avatars"}
+          disabled={bulk.pending != null || busy != null}
+        >
+          <ImageDown aria-hidden />
+          Lấy ảnh đại diện
+        </Button>
+        <Button
+          size="sm"
+          onClick={() =>
+            void bulk.run(
+              "crawl",
+              "/admin/venue-pages/bulk-crawl",
+              { ids: selection.selected },
+              { done: (n) => `Đã xếp lịch thu thập ${n} fanpage.`, names },
+            )
+          }
+          loading={bulk.pending === "crawl"}
+          disabled={bulk.pending != null || busy != null}
+        >
+          <DownloadCloud aria-hidden />
+          Thu thập {selection.selected.length} fanpage
+        </Button>
+      </BulkBar>
+      <BulkReportDialog report={bulk.report} onClose={bulk.closeReport} />
+    </AdminPage>
   );
 }

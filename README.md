@@ -1,222 +1,223 @@
 # Music Box Hà Nội
 
-Nền tảng tra cứu và đặt lịch phòng music box (karaoke mini) tại Hà Nội, dùng AI để chuẩn hóa dữ liệu từ các nguồn công khai.
+A platform for finding and booking music box rooms (mini karaoke booths) in Hanoi. AI turns public sources such as price photos and fanpage posts into structured data, and an admin reviews it before publishing.
 
-> **Trạng thái:** đang phát triển. Đã có lược đồ cơ sở dữ liệu, dữ liệu mẫu, khung backend (API Server và Worker), chức năng tài khoản (đăng ký, đăng nhập, phân quyền) tra cứu quán (bản đồ, bộ lọc, trang chi tiết có bảng giá kèm nguồn) và quản trị quán (thêm, sửa, ghim tọa độ, nhập CSV), pipeline AI (hàng đợi tác vụ, Gemini đọc ảnh bảng giá và bài đăng, chuẩn hóa địa chỉ, phát hiện quán trùng, duyệt đề xuất), chủ quán (nhận quán, cổng chủ quán, gửi bài mới và xác nhận từng thay đổi, yêu cầu gỡ thông tin, thông báo trong ứng dụng và email, PWA nhận chia sẻ trên Android), đặt phòng (lưới phòng × giờ, chống đặt trùng, chủ quán xác nhận đơn) và thông báo qua Web Push, Telegram, email.
+## Features
 
-## Tính năng
+**Users**
+- Browse venues on a map and in a list, find venues near the current location
+- Filter by hourly price, group size, time window and venues open now
+- Search with a natural sentence in the search box, e.g. "6 người dưới 200k ở Cầu Giấy tối nay"; the app turns it into filters that can be adjusted
+- See price tables by day group, time slot and room type; every price shows its source and confirmation date
+- See free slots, book one or several rooms at once, follow and cancel bookings
 
-**Người dùng**
-- Xem quán trên bản đồ và danh sách, tìm quán gần vị trí hiện tại
-- Lọc theo giá mỗi giờ, số người, khung giờ, quán đang mở cửa
-- Tìm kiếm bằng câu tự nhiên ngay trong ô tìm quán, ví dụ "6 người dưới 200k ở Cầu Giấy tối nay"; hệ thống ghi rõ đã hiểu những gì và cho bỏ từng điều kiện
-- Xem bảng giá theo nhóm ngày, khung giờ, loại phòng; mỗi mức giá kèm nguồn và ngày xác nhận
-- Xem lịch trống, đặt phòng, theo dõi và hủy đơn
+**Venue owners**
+- Claim a venue with proof documents
+- Manage venue details, opening hours, rooms and prices
+- Confirm or reject bookings, record walk-in guests, block time slots
+- Get new-booking notifications in the app, by Web Push, Telegram and email
+- Submit new posts (or share straight from the Facebook app on Android); the system extracts the changes and the owner confirms them line by line
+- Ask for the venue's information to be removed
 
-**Chủ quán**
-- Nhận quán bằng giấy tờ xác minh
-- Quản lý thông tin, giờ mở cửa, phòng và bảng giá
-- Xác nhận hoặc từ chối đơn, ghi khách đến trực tiếp, khóa khung giờ
-- Nhận thông báo đơn mới trong ứng dụng, qua thông báo đẩy (Web Push), Telegram và email
-- Gửi bài đăng mới (hoặc chia sẻ thẳng từ ứng dụng Facebook trên Android); hệ thống tự trích xuất thay đổi để chủ quán xác nhận từng dòng
-- Yêu cầu gỡ thông tin về quán
+**Admins**
+- Add sources (price photos, posts, venue lists); venue fanpages are collected automatically twice a day
+- Review AI-generated proposals side by side with their source
+- Review claims and removal requests, follow and retry failed jobs
 
-**Quản trị viên**
-- Nhập nguồn dữ liệu (ảnh bảng giá, bài đăng, danh sách quán); fanpage của quán được thu thập tự động hai lần mỗi ngày
-- Duyệt đề xuất do AI sinh ra, xem cạnh nguồn gốc
-- Duyệt yêu cầu nhận quán và yêu cầu gỡ thông tin, theo dõi và chạy lại tác vụ lỗi
+## Key technical points
 
-## Điểm kỹ thuật chính
+- **AI always has a human reviewer.** Every AI result goes one way: source → job → proposal → review → official data. The worker connects to the database with a role that cannot write official tables, so even buggy code cannot skip the review step.
+- **Double booking is prevented in the database.** A booking stores its time as a `tstzrange` with an exclusion constraint; of two simultaneous requests for the same slot, only one succeeds.
+- **Job queue in PostgreSQL.** `FOR UPDATE SKIP LOCKED` plus `LISTEN/NOTIFY`, no separate message broker.
+- **Sentence search: rules first, AI second.** A rule parser understands group size, price, ward, date and time; the language model is called only for what the rules could not understand (3-second limit, cache, rate limit). AI output is checked against an allow list and turned into the usual filters, never into SQL; on error or timeout the rest is searched as keywords.
+- **Geo search.** PostGIS for nearby venues, `pg_trgm` and `unaccent` for accent-insensitive name search. Overnight opening hours, 24-hour venues and price slots crossing midnight are handled by SQL functions (`venue_open_at`, `venue_open_during`, `price_rule_overlaps`).
 
-- **AI luôn có người duyệt.** Mọi kết quả AI đi qua một đường: nguồn → tác vụ → đề xuất → duyệt → dữ liệu chính thức. Worker kết nối cơ sở dữ liệu bằng một role không có quyền ghi bảng chính thức, nên kể cả khi mã nguồn lỗi, kết quả AI cũng không thể bỏ qua bước duyệt.
-- **Chống đặt trùng ở tầng cơ sở dữ liệu.** Đơn đặt lưu khoảng thời gian `tstzrange` với exclusion constraint; hai yêu cầu đặt cùng lúc thì chỉ một đơn thành công.
-- **Hàng đợi tác vụ trong PostgreSQL.** Dùng `FOR UPDATE SKIP LOCKED` và `LISTEN/NOTIFY`, không cần message broker riêng.
-- **Tìm bằng câu: quy tắc trước, AI sau.** Bộ phân tích quy tắc hiểu số người, giá, phường, ngày giờ; chỉ khi câu còn phần chưa hiểu mới gọi mô hình ngôn ngữ (giới hạn 3 giây, có bộ nhớ đệm và giới hạn lượt). Kết quả AI được kiểm tra theo danh sách cho phép rồi chuyển thành bộ lọc thường, không bao giờ thành SQL; lỗi hoặc quá giờ thì tìm theo từ khóa.
-- **Tìm kiếm địa lý.** PostGIS cho tìm quán gần, `pg_trgm` và `unaccent` cho tìm theo tên không dấu. Giờ mở cửa qua đêm, mở 24 giờ và khung giá vắt qua nửa đêm được xử lý bằng hàm SQL (`venue_open_at`, `venue_open_during`, `price_rule_overlaps`).
+## Tech stack
 
-## Công nghệ
-
-| Thành phần | Công nghệ |
+| Part | Technology |
 |---|---|
-| Frontend | Next.js 16, TypeScript, Tailwind CSS, PWA, Leaflet + OpenStreetMap |
+| Frontend | Next.js 16, TypeScript, Tailwind CSS, PWA, Leaflet + MapLibre (OpenFreeMap tiles, OpenStreetMap data) |
 | Backend | Spring Boot 4, Java 21, Spring AI (Gemini) |
-| Cơ sở dữ liệu | PostgreSQL 16, PostGIS, Flyway |
-| Lưu tệp | Kho tương thích S3 (SeaweedFS khi phát triển) |
-| Thông báo | Web Push (VAPID), Telegram Bot API, SMTP |
-| Triển khai | Docker Compose, Nginx |
+| Database | PostgreSQL 16, PostGIS, Flyway |
+| File storage | S3-compatible storage (SeaweedFS in development) |
+| Notifications | Web Push (VAPID), Telegram Bot API, SMTP |
+| Deployment (planned) | Docker Compose, Nginx |
 
-## Kiến trúc
+## Architecture
 
 ```
-Trình duyệt ── Nginx ──┬── Frontend (Next.js)
-                       └── API Server (Spring Boot, profile api)
-                                 │
-                    PostgreSQL + PostGIS ── Kho S3
-                                 │
-                       Worker (Spring Boot, profile worker)
-                                 │
-              Gemini · Geocoding · Apify / Graph API · Web Push · Telegram
+Browser ── Nginx ──┬── Frontend (Next.js)
+                   └── API Server (Spring Boot, profile api)
+                             │
+                PostgreSQL + PostGIS ── S3 storage
+                             │
+                   Worker (Spring Boot, profile worker)
+                             │
+          Gemini · Geocoding · Apify / Graph API · Web Push · Telegram
 ```
 
-Backend là một mã nguồn chạy hai tiến trình:
-- **API Server** (`api`): toàn bộ nghiệp vụ, tạo tác vụ khi có nguồn dữ liệu mới, là nơi duy nhất ghi dữ liệu chính thức.
-- **Worker** (`worker`): lấy tác vụ từ hàng đợi, gọi AI và dịch vụ ngoài, ghi kết quả thành đề xuất chờ duyệt, gửi thông báo, chạy tác vụ định kỳ.
+The backend is one codebase run as two processes:
+- **API Server** (`api`): all business logic, creates jobs when new sources arrive, the only process that writes official data.
+- **Worker** (`worker`): takes jobs from the queue, calls AI and external services, writes results as proposals waiting for review, sends notifications, runs scheduled jobs.
 
-## Cấu trúc thư mục
+## Project structure
 
 ```
 .
 ├── backend/                     Spring Boot
 │   └── src/main/
-│       ├── java/vn/musicbox/    mã nguồn theo module
-│       └── resources/db/migration/   migration Flyway
+│       ├── java/vn/musicbox/    source code by module
+│       └── resources/db/migration/   Flyway migrations
 ├── frontend/                    Next.js
 ├── database/
-│   ├── seed/                    dữ liệu mẫu, chỉ dùng khi phát triển
-│   ├── scripts/                 sao lưu, khôi phục
-│   └── diagrams/                sơ đồ quan hệ
+│   ├── seed/                    sample data, development only
+│   ├── scripts/                 backup, restore (planned)
+│   └── diagrams/                entity relationship diagrams (planned)
 ├── deploy/
-│   ├── db/                      tạo role cơ sở dữ liệu
-│   ├── s3/                      cấu hình kho S3 khi phát triển
-│   └── nginx/
+│   ├── db/                      database roles
+│   ├── s3/                      S3 storage config for development
+│   └── nginx/                   reverse proxy config (planned)
 └── docker-compose.yml
 ```
 
-### Module backend (`vn.musicbox`)
+### Backend modules (`vn.musicbox`)
 
-| Module | Phụ trách |
+| Module | Responsibility |
 |---|---|
-| `identity` | đăng ký, đăng nhập, JWT, hồ sơ |
-| `venue` | quán, chuỗi, giờ mở cửa, loại phòng, sự kiện |
-| `pricing` | bảng giá, tính giá đơn |
-| `search` | lọc, tìm quán gần, tìm bằng câu tự nhiên |
-| `owner` | nhận quán, cổng chủ quán |
-| `ingestion` | nguồn dữ liệu, tải tệp, thu thập fanpage |
-| `review` | đề xuất, duyệt, chủ quán xác nhận thay đổi |
-| `booking` | phòng, lịch trống, đơn đặt |
-| `notification` | thông báo trong ứng dụng, Web Push, Telegram, email |
-| `job` | hàng đợi tác vụ, worker, tác vụ định kỳ |
-| `llm` | prompt, kiểu kết quả, gọi mô hình ngôn ngữ |
-| `shared` | cấu hình, xử lý lỗi, lưu tệp, nhật ký thao tác |
+| `identity` | sign up, log in, JWT, profile |
+| `venue` | venues, chains, opening hours, room types, events |
+| `pricing` | price tables, booking price calculation |
+| `search` | filters, nearby search, natural sentence search |
+| `owner` | venue claims, owner portal |
+| `ingestion` | sources, file upload, fanpage collection |
+| `review` | proposals, review, owner confirmation of changes |
+| `booking` | rooms, free slots, bookings |
+| `notification` | in-app notifications, Web Push, Telegram, email |
+| `job` | job queue, worker, scheduled jobs |
+| `llm` | prompts, result types, language model calls |
+| `shared` | config, error handling, file storage, audit log |
 
-Quy ước:
-- Module chỉ gọi lớp `service` của module khác.
-- `llm` chỉ được gọi từ `search` và từ các handler tác vụ của worker.
-- Lược đồ chỉ thay đổi bằng migration Flyway mới (`V2__...`), không sửa migration đã chạy.
+Conventions:
+- A module only calls the `service` layer of another module.
+- `llm` is called only from `search` and from the worker's job handlers.
+- The schema changes only through new Flyway migrations (`V10__...`); migrations that have run are never edited.
 
-## Chạy trên máy
+## Running locally
 
-Docker chỉ chạy hạ tầng (cơ sở dữ liệu, kho S3, Adminer, Mailpit); backend và frontend chạy trực tiếp trên máy để tự nạp lại khi sửa mã.
+Docker runs only the infrastructure (database, S3 storage, Adminer, Mailpit); the backend and frontend run directly on the machine so they reload on code changes. The commands below are for the Windows Command Prompt (cmd), run from the project folder.
 
-Yêu cầu: Docker Desktop, JDK 21, Node.js 22.
+Requirements: Docker Desktop, JDK 21, Node.js 22.
 
-**1. Hạ tầng**
+**1. Infrastructure**
 
-```bash
-cp .env.example .env
+```bat
+copy .env.example .env
 docker compose up -d
 ```
 
-**2. Backend** (mỗi lệnh một cửa sổ terminal, chạy trong thư mục `backend`)
+**2. Backend**: open two cmd windows in the `backend` folder, one per process. Start the API Server first.
 
-```bash
-./mvnw spring-boot:run -Dspring-boot.run.profiles=api,dev      # API Server
-./mvnw spring-boot:run -Dspring-boot.run.profiles=worker,dev   # Worker
+API Server:
+
+```bat
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=api,dev"
 ```
 
-Lần chạy đầu, API Server dùng Flyway tạo lược đồ; profile `dev` nạp thêm dữ liệu mẫu ở `database/seed`.
-Khởi động API Server trước Worker. Worker cần `GEMINI_API_KEY` trong `.env` (lấy ở Google AI Studio) để đọc ảnh và bài đăng; thiếu khóa thì tác vụ AI báo lỗi ở trang Tác vụ, các phần khác vẫn chạy. Model mặc định `gemini-3.6-flash`, đổi bằng `GEMINI_MODEL`. Để chạy dev chỉ cần điền `GEMINI_API_KEY` (nên đặt thêm `JWT_SECRET`); khóa VAPID và Telegram là tùy chọn, các biến khác trong `.env.example` đã có giá trị mặc định hoặc chưa dùng tới.
+Worker:
 
-**Đổi nhà cung cấp mô hình:** các handler chỉ gọi `LlmGateway`; `SpringAiLlmGateway` lo phần chung (prompt, ảnh, đọc JSON), phần riêng của nhà cung cấp nằm trong một lớp `LlmProvider` (hiện có `GeminiProvider`). Thêm nhà cung cấp khác (OpenAI, Anthropic...) = thêm starter Spring AI tương ứng vào `pom.xml`, viết một lớp `LlmProvider` trong `llm/provider`, rồi đặt `LLM_PROVIDER` (ví dụ `openai`).
-Trên Windows dùng `mvnw.cmd` nếu chạy bằng PowerShell hoặc CMD.
+```bat
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=worker,dev"
+```
 
-**3. Frontend** (thư mục `frontend`)
+On first start the API Server creates the schema with Flyway; the `dev` profile also loads the sample data in `database/seed`. With `dev`, the worker also stores the fanpage profile pictures in `database/seed/avatars` (listed in `avatars.csv`) when it starts; a picture the worker fetched later is kept.
 
-```bash
+The worker needs `GEMINI_API_KEY` in `.env` (from Google AI Studio) to read images and posts. Without it, AI jobs fail on the Jobs page and everything else still works. The default model is `gemini-3.6-flash`; change it with `GEMINI_MODEL`. For development only `GEMINI_API_KEY` is needed (setting `JWT_SECRET` is recommended too). VAPID, Telegram and Apify keys are optional; the other variables in `.env.example` have defaults.
+
+**Switching the model provider:** job handlers only call `LlmGateway`. `SpringAiLlmGateway` holds the shared part (prompts, images, JSON parsing), and the provider-specific part lives in an `LlmProvider` class (currently `GeminiProvider`). To add another provider (OpenAI, Anthropic...), add the matching Spring AI starter to `pom.xml`, write an `LlmProvider` class in `llm/provider`, then set `LLM_PROVIDER` (e.g. `openai`).
+
+**3. Frontend** (a third cmd window)
+
+```bat
+cd frontend
 npm install
 npm run dev
 ```
 
-| Tiến trình | Địa chỉ |
+| Process | Address |
 |---|---|
-| Frontend | http://localhost:3000 (chuyển tiếp `/api/*` sang API Server) |
-| API Server | http://localhost:8080, kiểm tra nhanh: http://localhost:8080/api/health |
-| Worker | không mở cổng HTTP |
-| PostgreSQL | `localhost:5433` (user `musicbox`, mật khẩu `musicbox_dev`) |
+| Frontend | http://localhost:3000 (forwards `/api/*` to the API Server) |
+| API Server | http://localhost:8080, health check: http://localhost:8080/api/health |
+| Worker | no HTTP port |
+| PostgreSQL | `localhost:5433` (user `musicbox`, password `musicbox_dev`) |
 | Adminer | http://localhost:8081 |
 | S3 API | http://localhost:8333 |
-| Mailpit (hộp thư thử) | http://localhost:8025, SMTP `localhost:1025` |
+| Mailpit (test inbox) | http://localhost:8025, SMTP `localhost:1025` |
 
-Tài khoản mẫu (mật khẩu `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
+Sample accounts (password `matkhau123`): `admin@example.com`, `chuquan@example.com`, `khach@example.com`.
 
-**Thử pipeline AI:** đăng nhập `admin@example.com`, vào **Quản trị → Nguồn**, chọn quán, tải lên một ảnh bảng giá. Vài giây sau (khoảng 8–10 giây với Gemini Flash) nguồn hiện "Có thông tin mới" kèm nút **Duyệt**. Trang duyệt đặt ảnh gốc cạnh bảng giá đề xuất, tô màu khung giá mới hoặc đổi giá; sửa được trước khi duyệt. Duyệt xong, trang quán hiện giá mới kèm nguồn và ngày đăng. Trang **Tác vụ** liệt kê tác vụ lỗi và cho chạy lại.
+The app's interface is in Vietnamese; menu names below are given as they appear on screen.
 
-**Thử tìm bằng câu:** gõ vào ô tìm quán ở trang chủ, ví dụ `6 người dưới 200k ở Cầu Giấy`, `nhóm 10 người tối mai từ 8h đến 10h`, `quán rẻ đang mở gần tôi`. Dòng **Đã hiểu** liệt kê các điều kiện, bấm × để bỏ từng cái; bảng bộ lọc bên dưới cũng được điền sẵn để sửa tiếp. Câu thường do quy tắc hiểu ngay; câu khó hơn mới nhờ Gemini (ghi "nhờ AI"). Gõ tên quán thì vẫn tìm theo tên như cũ. API Server cần `GEMINI_API_KEY` cho phần AI; thiếu thì phần chưa hiểu được tìm theo từ khóa.
+**Try the AI pipeline:** log in as `admin@example.com`, open **Quản trị → Nguồn** (Admin → Sources), pick a venue and upload a price photo. A few seconds later (about 8–10 seconds with Gemini Flash) the source shows "Có thông tin mới" (new information) with a **Duyệt** (Review) button. The review page puts the original photo next to the proposed price table and highlights new or changed prices; they can be edited before approval. After approval the venue page shows the new prices with their source and post date. The **Tác vụ** (Jobs) page lists failed jobs and can retry them.
 
-**Thử thu thập fanpage:** tạo tài khoản Apify, lấy API token điền vào `APIFY_TOKEN` trong `.env`, khởi động lại Worker. Vào **Quản trị → Fanpage**, bấm **Thu thập ngay** ở một quán (một lượt mất khoảng 1–3 phút). Worker chỉ lấy bài của chính trang (không lấy bình luận), lần đầu lấy bài trong 14 ngày gần nhất, các lần sau lấy bài mới hơn lần trước. Mỗi bài thành một nguồn rồi đi qua pipeline đọc bài như bài tải lên tay; bài có giá hoặc ưu đãi thành đề xuất ở trang **Đề xuất**. Sau khi duyệt, trang quán ghi "Từ fanpage · chưa được quán xác nhận" kèm link bài gốc. Có token thì worker tự thu thập lúc 07:30 và 19:30 hằng ngày.
+**Try sentence search:** type in the search box on the home page, e.g. `6 người dưới 200k ở Cầu Giấy`, `nhóm 10 người tối mai từ 8h đến 10h`, `quán rẻ đang mở gần tôi`. The conditions found in the sentence become ordinary filters: open **Bộ lọc** (Filters) to see, change or clear them. Common sentences are handled by the rules at once; harder ones go to Gemini. Typing a venue name still searches by name. The API Server needs `GEMINI_API_KEY` for the AI part; without it the parts not understood are searched as keywords.
 
-**Thử luồng chủ quán:**
-- Đăng nhập `chuquan@example.com` (đã là chủ quán mẫu), vào **Quán của tôi**:
-  - sửa thông tin, giờ mở cửa (hỗ trợ khung qua đêm và mở 24 giờ), phòng và bảng giá. Lưu là công bố ngay với xuất xứ "chủ quán nhập".
-  - **Gửi bài mới**: dán nội dung bài hoặc tải ảnh bảng giá. Worker đọc bài rồi so với dữ liệu đang hiển thị.
-    - Không có gì mới: chủ quán nhận thông báo, không phải làm gì thêm.
-    - Có thay đổi: đề xuất chờ chủ quán xác nhận. Trang **Xác nhận thay đổi** liệt kê từng dòng "cũ → mới" để chấp nhận, sửa giá hoặc bỏ. Phần được chấp nhận công bố với xuất xứ "chủ quán xác nhận". Nếu dữ liệu quán vừa đổi, trang so lại trước khi ghi.
-  - Sau 3 ngày chưa xác nhận, hệ thống nhắc một lần; sau 7 ngày, đề xuất chuyển sang hàng chờ quản trị viên (tác vụ `owner_follow_up` chạy mỗi giờ).
-- Người dùng khác nhận quán từ trang quán ("Bạn là chủ quán này?"), kèm ảnh hoặc PDF bằng chứng. Quản trị viên duyệt ở **Quản trị → Nhận quán**; yêu cầu gỡ thông tin xử lý ở **Quản trị → Yêu cầu gỡ**.
-- Mỗi thông báo trong ứng dụng cũng được gửi email. Khi chạy dev, email nằm trong Mailpit (http://localhost:8025). Để `SMTP_HOST` trống thì bỏ qua gửi email.
+**Try fanpage collection:** create an Apify account, put its API token in `APIFY_TOKEN` in `.env` and restart the worker. Open **Quản trị → Fanpage** and click **Thu thập ngay** (Collect now) for a venue; one run takes about 1–3 minutes. The worker reads only the page's own posts (never comments): the last 14 days on the first run, then posts newer than the previous run. Each post becomes a source and goes through the same post-reading pipeline as a manual upload; posts with prices or promotions become proposals on the **Đề xuất** (Proposals) page. After approval the venue page shows "Từ fanpage · chưa được quán xác nhận" (from the fanpage, not confirmed by the venue) with a link to the original post. With a token set, the worker collects automatically at 07:30 and 19:30 every day. Pages visible only to logged-in Facebook users (age-restricted or limited audience) cannot be collected; their posts are added by hand on the Sources page.
 
-**Thử đặt phòng:**
-- Đăng nhập `khach@example.com`, mở trang quán mẫu, bấm **Đặt phòng**. Lưới có mỗi hàng là một phòng, mỗi cột là một giờ; ô trống ghi giá mỗi giờ. Bấm các ô liền nhau trên cùng một hàng, bấm **Tiếp tục** để xem giá chi tiết (khung vắt qua mốc đổi giá được tách dòng), rồi gửi đơn.
-- Đơn ở trạng thái chờ và giữ chỗ 15 phút; mỗi tài khoản có tối đa 2 đơn chờ. Hai người đặt cùng một ô thì chỉ một đơn thành công, người còn lại nhận thông báo "vừa có người đặt" và lưới tự tải lại.
-- Chủ quán (`chuquan@example.com`) mở **Quán của tôi → Lịch đặt**: xác nhận hoặc từ chối đơn chờ; bấm một khối đơn để xem SĐT, giá, gia hạn hoặc hủy; bấm ô trống để ghi khách đến trực tiếp hoặc khóa khung giờ.
-- Tác vụ `booking_tick` chạy mỗi phút: nhắc chủ quán khi đơn chờ quá 10 phút, tự hủy đơn quá 15 phút chưa xác nhận, chuyển đơn đã qua giờ sang hoàn thành. Đơn của khách xem ở **Đơn của tôi**.
+**Try the owner flow:**
+- Log in as `chuquan@example.com` (already owner of the sample venue) and open **Quán của tôi** (My venues):
+  - edit details, opening hours (overnight and 24-hour slots supported), rooms and prices. Saving publishes at once, marked as entered by the owner.
+  - **Gửi bài mới** (Submit a post): paste a post or upload a price photo. The worker reads it and compares it with the data on display.
+    - Nothing new: the owner gets a notification and has nothing else to do.
+    - Changes found: a proposal waits for the owner. The **Xác nhận thay đổi** (Confirm changes) page lists each "old → new" line to accept, edit or drop. Accepted lines are published, marked as confirmed by the owner. If the venue data changed in the meantime, the page compares again before saving.
+  - After 3 days without confirmation the owner gets one reminder; after 7 days the proposal moves to the admin queue (the `owner_follow_up` job runs hourly).
+- Other users claim a venue from its page ("Bạn là chủ quán này?"), attaching a photo or PDF as proof. Admins review claims in **Quản trị → Nhận quán** (Claims) and removal requests in **Quản trị → Yêu cầu gỡ** (Removal requests).
+- Every in-app notification is also emailed. In development emails land in Mailpit (http://localhost:8025). Leave `SMTP_HOST` empty to skip email.
 
-**Thông báo đẩy và Telegram** (bật trong trang **Tài khoản → Nhận thông báo**; thiếu cấu hình thì kênh đó được bỏ qua, các kênh khác vẫn chạy):
-- Web Push: tạo cặp khóa VAPID rồi điền `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` vào `.env`, khởi động lại API Server và Worker.
+**Try booking:**
+- Log in as `khach@example.com`, open the sample venue page and click **Đặt phòng** (Book). Pick a day, then click consecutive 30-minute cells in a room's row; up to 5 rooms can be booked together, each with its own time. The summary beside the grid shows the times and the estimated price; enter a phone number and click **Đặt phòng ngay** (Book now). A booking that crosses a price change is priced for each part.
+- A booking starts as pending and holds the slot for 15 minutes; each account can have at most 2 pending requests (rooms booked together count as one). If two people book the same cell, only one succeeds; the other is told someone just booked it and the grid reloads.
+- The owner (`chuquan@example.com`) opens **Quán của tôi → Lịch đặt** (Schedule): confirm or reject pending bookings; click a booking block to see the phone number and price, extend or cancel; click a free cell to record a walk-in guest or block the slot.
+- The `booking_tick` job runs every minute: it reminds the owner when a booking has been pending for 10 minutes, cancels bookings not confirmed within 15 minutes, and marks past bookings as completed. Guests see their bookings in **Đơn của tôi** (My bookings).
 
-  ```bash
+**Push notifications and Telegram** (turned on in **Tài khoản → Nhận thông báo**, Account → Notifications; a channel without configuration is skipped and the others keep working):
+- Web Push: generate a VAPID key pair, put it in `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` in `.env`, then restart the API Server and the worker.
+
+  ```bat
   npx web-push generate-vapid-keys
   ```
 
-  Chrome và Edge trên máy tính nhận được thông báo khi chạy ở `http://localhost:3000`. Điện thoại cần HTTPS (dùng tunnel như phần PWA bên dưới); trên iPhone (iOS 16.4 trở lên) phải thêm trang vào Màn hình chính rồi mở từ đó.
-- Telegram: nhắn @BotFather lệnh `/newbot` để tạo bot, điền token vào `TELEGRAM_BOT_TOKEN` và tên bot (không có `@`) vào `TELEGRAM_BOT_USERNAME`. Worker nhận tin nhắn bằng long polling nên không cần địa chỉ công khai. Trong trang Tài khoản bấm **Kết nối Telegram**, Telegram mở bot, bấm **Start** là xong.
+  Chrome and Edge on desktop receive notifications at `http://localhost:3000`. Phones need HTTPS (use a tunnel as in the PWA section below); on iPhone (iOS 16.4 or later) the site must be added to the Home Screen and opened from there.
+- Telegram: send `/newbot` to @BotFather to create a bot, put the token in `TELEGRAM_BOT_TOKEN` and the bot name (without `@`) in `TELEGRAM_BOT_USERNAME`. The worker receives messages by long polling, so no public address is needed. On the Account page click **Kết nối Telegram** (Connect Telegram); Telegram opens the bot, press **Start** and it is done.
 
-**PWA và chia sẻ từ Android:** trang có manifest và service worker nên cài được như ứng dụng. Trên Android, sau khi cài, "Music Box" xuất hiện trong menu Chia sẻ: chia sẻ bài hoặc ảnh từ Facebook sẽ mở trang **Gửi bài mới** đã điền sẵn nội dung. Trình duyệt chỉ cho cài khi trang chạy qua HTTPS (trừ `localhost`), nên muốn thử trên điện thoại thì đưa frontend ra HTTPS, ví dụ:
+**PWA and sharing from Android:** the site has a manifest and a service worker, so it can be installed as an app. On Android, once installed, "Music Box" appears in the Share menu: sharing a post or photo from Facebook opens the **Gửi bài mới** page already filled in. Browsers only allow installing over HTTPS (except `localhost`), so to try it on a phone expose the frontend over HTTPS, for example with Cloudflare Tunnel (or `ngrok http 3000`):
 
-```bash
-cloudflared tunnel --url http://localhost:3000    # hoặc ngrok http 3000
+```bat
+cloudflared tunnel --url http://localhost:3000
 ```
 
-Mở địa chỉ HTTPS trên Chrome Android, chọn **Cài đặt ứng dụng**, rồi chia sẻ một bài từ ứng dụng Facebook và chọn Music Box.
+Open the HTTPS address in Chrome on Android, choose **Install app**, then share a post from the Facebook app and pick Music Box.
 
-Khi `JWT_SECRET` để trống, profile `dev` tự sinh khóa ký ngẫu nhiên: mỗi lần khởi động lại API Server, người dùng phải đăng nhập lại. Để giữ phiên, đặt một khóa cố định trong `.env`:
+When `JWT_SECRET` is empty, the `dev` profile generates a random signing key, so users must log in again after every API Server restart. To keep sessions, set a fixed key in `.env`. This prints a random 32-byte key to paste into `JWT_SECRET`:
 
-```bash
-openssl rand -base64 32    # dán kết quả vào JWT_SECRET
+```bat
+powershell -NoProfile -Command "$b=New-Object byte[] 32; [Security.Cryptography.RNGCryptoServiceProvider]::new().GetBytes($b); [Convert]::ToBase64String($b)"
 ```
 
-Dựng lại cơ sở dữ liệu từ đầu (xóa toàn bộ dữ liệu), rồi chạy lại API Server để Flyway tạo lược đồ:
+To rebuild the database from scratch (deletes all data), run this, then start the API Server again so Flyway recreates the schema:
 
-```bash
+```bat
 docker compose down -v && docker compose up -d
 ```
 
-### Kiểm thử
+### Tests
 
-```bash
-cd backend && ./mvnw test        # cần Docker: Testcontainers dựng PostgreSQL + PostGIS
-cd frontend && npm run lint && npm run build
+The backend tests need Docker: Testcontainers starts PostgreSQL + PostGIS.
+
+```bat
+cd backend
+.\mvnw.cmd test
+cd ..\frontend
+npm run lint && npm run build
 ```
-
-Chi tiết cơ sở dữ liệu, phân quyền và truy vấn mẫu: [database/README.md](database/README.md).
-
-## Bảo mật
-
-- Không commit `.env`; mọi khóa API và mật khẩu khai báo qua biến môi trường (xem `.env.example`).
-- Mật khẩu và khóa trong `docker-compose.yml`, `deploy/s3/s3.json` chỉ dùng cho máy phát triển; các cổng chỉ mở trên `127.0.0.1`.
-- Mật khẩu băm bằng bcrypt. Access token JWT (HS256) sống 15 phút, chỉ giữ trong bộ nhớ trình duyệt; refresh token nằm trong cookie `HttpOnly`, `SameSite=Strict`, giới hạn đường dẫn `/api/auth`, và chỉ lưu mã băm SHA-256 trong cơ sở dữ liệu.
-- Refresh token xoay vòng mỗi lần làm mới; dùng lại token đã thu hồi bị coi là bị đánh cắp và mọi phiên của tài khoản đó bị thu hồi. Đổi mật khẩu đăng xuất mọi thiết bị khác.
-- Ngoài môi trường `dev`, API Server từ chối khởi động nếu thiếu `JWT_SECRET`.
-- Số điện thoại của khách chỉ trả về cho chủ quán của quán được đặt; lịch trống công khai không chứa tên hay SĐT.
-- Khóa riêng VAPID và token Telegram chỉ Worker đọc. Đăng xuất sẽ gỡ đăng ký thông báo đẩy của trình duyệt đó, để máy dùng chung không nhận thông báo của tài khoản cũ.
-- Dữ liệu seed khảo sát chỉ dùng để phát triển và kiểm thử.

@@ -2,6 +2,8 @@ package vn.musicbox.ingestion.worker;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -21,8 +23,18 @@ public class PipelineRepository {
         this.json = json;
     }
 
+    /** {@code fileKey}: the first image; {@code moreFileKeys}: the rest of an owner post's images, in order. */
     public record SourceRow(long id, Long venueId, String kind, String channel, String url, String fileKey,
-            String contentText, OffsetDateTime postedAt, OffsetDateTime collectedAt) {
+            List<String> moreFileKeys, String contentText, OffsetDateTime postedAt, OffsetDateTime collectedAt) {
+
+        public List<String> fileKeys() {
+            if (fileKey == null) {
+                return List.of();
+            }
+            List<String> all = new ArrayList<>(List.of(fileKey));
+            all.addAll(moreFileKeys);
+            return List.copyOf(all);
+        }
     }
 
     public record VenueRow(long id, String slug, String name, String addressRaw, String addressNorm, String ward,
@@ -41,13 +53,14 @@ public class PipelineRepository {
 
     public Optional<SourceRow> source(long id) {
         return jdbc.sql("""
-                SELECT id, venue_id, kind, channel, url, file_key, content_text, posted_at, collected_at
+                SELECT id, venue_id, kind, channel, url, file_key, more_file_keys, content_text, posted_at,
+                       collected_at
                 FROM sources WHERE id = ?
                 """)
                 .param(id)
                 .query((rs, i) -> new SourceRow(rs.getLong("id"), (Long) rs.getObject("venue_id"),
                         rs.getString("kind"), rs.getString("channel"), rs.getString("url"), rs.getString("file_key"),
-                        rs.getString("content_text"), rs.getObject("posted_at", OffsetDateTime.class),
+                        List.of((String[]) rs.getArray("more_file_keys").getArray()), rs.getString("content_text"), rs.getObject("posted_at", OffsetDateTime.class),
                         rs.getObject("collected_at", OffsetDateTime.class)))
                 .optional();
     }

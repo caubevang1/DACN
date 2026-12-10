@@ -1,9 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import FormField, { FormMessage, SubmitButton } from "@/components/auth/FormField";
+import PasswordField from "@/components/auth/PasswordField";
+import { FormField } from "@/components/common/Field";
+import { Notice } from "@/components/common/Notice";
+import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { nextPathFromLocation } from "@/lib/auth/redirect";
@@ -47,65 +49,59 @@ export default function RegisterForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-      {error && <FormMessage tone="error">{error}</FormMessage>}
-      <FormField
-        label="Email"
-        name="email"
-        type="email"
-        autoComplete="email"
-        required
-        autoFocus
-        disabled={pending}
-        error={fieldErrors.email}
-      />
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3.5" noValidate>
       <FormField
         label="Tên hiển thị"
         name="displayName"
         autoComplete="name"
         maxLength={100}
         required
+        autoFocus
         disabled={pending}
         error={fieldErrors.displayName}
+        hint="Quán sẽ thấy tên này khi bạn đặt phòng."
       />
+      <FormField label="Email" name="email" type="email" autoComplete="email" required disabled={pending} error={fieldErrors.email} />
       <FormField
-        label="Số điện thoại (không bắt buộc)"
+        label={
+          <>
+            Số điện thoại <span className="font-normal text-muted-foreground">(không bắt buộc)</span>
+          </>
+        }
         name="phone"
         type="tel"
         autoComplete="tel"
         placeholder="0912345678"
         disabled={pending}
         error={fieldErrors.phone}
-        hint="Dùng để quán liên hệ khi bạn đặt phòng"
+        inputMode="tel"
+        className="[&_input]:tabular-nums"
+        hint="Dùng sẵn khi bạn đặt phòng, để quán liên hệ."
       />
-      <FormField
+      <PasswordField
+        meter
         label="Mật khẩu"
         name="password"
-        type="password"
         autoComplete="new-password"
         minLength={8}
         maxLength={72}
         required
         disabled={pending}
         error={fieldErrors.password}
-        hint="Từ 8 đến 72 ký tự"
+        hint="ít nhất 8 ký tự"
       />
-      <FormField
+      <PasswordField
         label="Nhập lại mật khẩu"
         name="confirmPassword"
-        type="password"
         autoComplete="new-password"
         required
         disabled={pending}
         error={fieldErrors.confirmPassword}
       />
-      <SubmitButton pending={pending}>Tạo tài khoản</SubmitButton>
-      <p className="text-center text-sm text-zinc-600 dark:text-zinc-400">
-        Đã có tài khoản?{" "}
-        <Link href="/login" className="font-medium text-zinc-900 underline dark:text-zinc-100">
-          Đăng nhập
-        </Link>
-      </p>
+      {error && <Notice tone="danger">{error}</Notice>}
+      <Button type="submit" size="lg" className="w-full" loading={pending}>
+        Tạo tài khoản
+      </Button>
     </form>
   );
 }

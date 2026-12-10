@@ -26,6 +26,7 @@ import vn.musicbox.MutableClock;
  * Search on seed data. 10/12/2026 is a Thursday, 11/12/2026 a Friday.
  * Demo Cau Giay venue: open 09:00 - 02:00, rooms up to 6, 30k - 110k (18:00 - 02:00 overnight).
  * Lici: 09:00 - 00:00, rooms up to 7, 34k - 129k. Sol: open 24 hours.
+ * Musicbox 68: open 24 hours, rooms up to 10, 15k - 150k; Mon-Thu and Fri-Sun from 00:00, 14:00 and 18:00.
  */
 @ApiIntegrationTest
 class VenueSearchTests {
@@ -33,6 +34,8 @@ class VenueSearchTests {
     private static final String DEMO = "music-box-mau-cau-giay";
     private static final String LICI = "lici-music-box";
     private static final String SOL = "sol-music-box";
+    private static final String MB68 = "musicbox-68-cau-giay";
+    private static final String HIDDEN = "karaoke-royal-ktv";
 
     @Autowired
     MockMvc mvc;
@@ -74,7 +77,7 @@ class VenueSearchTests {
         search("size=200")
                 .andExpect(jsonPath("$.total").value(active))
                 .andExpect(jsonPath("$.items[*].slug", not(hasItem("man-mat-station-cs2"))))       // MERGED
-                .andExpect(jsonPath("$.items[*].slug", not(hasItem("silk-sonic-music-box-nintendo-game"))));  // HIDDEN
+                .andExpect(jsonPath("$.items[*].slug", not(hasItem(HIDDEN))));
     }
 
     @Test
@@ -88,6 +91,19 @@ class VenueSearchTests {
     }
 
     @Test
+    void filterBySeveralWards() throws Exception {
+        String body = search("ward=Cầu Giấy&ward=Láng&size=200").andReturn().getResponse().getContentAsString();
+        List<String> wards = JsonPath.read(body, "$.items[*].ward");
+        assertThat(wards).contains("Cầu Giấy", "Láng").allMatch(List.of("Cầu Giấy", "Láng")::contains);
+    }
+
+    @Test
+    void blankWardIsIgnored() throws Exception {
+        long active = jdbc.sql("SELECT count(*) FROM venues WHERE status = 'ACTIVE'").query(Long.class).single();
+        search("ward=&size=200").andExpect(status().isOk()).andExpect(jsonPath("$.total").value(active));
+    }
+
+    @Test
     void wardOrNameCombinedWithPrice() throws Exception {
         // SQL fragments must stay separated ("... = :ward AND EXISTS ...")
         search("ward=Cầu Giấy&maxPrice=200000&size=200").andExpect(status().isOk());
@@ -98,20 +114,22 @@ class VenueSearchTests {
 
     @Test
     void filterByGroupSize() throws Exception {
-        assertThat(slugs("people=7")).containsExactly(LICI);
-        assertThat(slugs("people=6")).containsExactlyInAnyOrder(LICI, DEMO);
+        assertThat(slugs("people=7")).containsExactlyInAnyOrder(LICI, MB68);
+        assertThat(slugs("people=6")).containsExactlyInAnyOrder(LICI, DEMO, MB68);
     }
 
     @Test
     void filterByPrice() throws Exception {
-        assertThat(slugs("maxPrice=32000")).containsExactly(DEMO);
-        assertThat(slugs("minPrice=120000")).containsExactly(LICI);
-        // group of 5: Lici L-Box 49k in the morning; demo venue's cheapest Family box 60k
-        assertThat(slugs("people=5&maxPrice=50000")).containsExactly(LICI);
+        assertThat(slugs("maxPrice=32000")).containsExactlyInAnyOrder(DEMO, MB68);
+        assertThat(slugs("minPrice=120000")).containsExactlyInAnyOrder(LICI, MB68);
+        // group of 5: Musicbox 68 Box 4-6 30k and Lici L-Box 49k in the morning; demo venue's cheapest Family box 60k
+        assertThat(slugs("people=5&maxPrice=50000")).containsExactlyInAnyOrder(MB68, LICI);
         search("people=5&sort=price")
-                .andExpect(jsonPath("$.items[0].slug").value(LICI))
-                .andExpect(jsonPath("$.items[0].priceFrom").value(49000))
-                .andExpect(jsonPath("$.items[0].priceConfirmedAt").value("2026-10-12"));
+                .andExpect(jsonPath("$.items[0].slug").value(MB68))
+                .andExpect(jsonPath("$.items[0].priceFrom").value(30000))
+                .andExpect(jsonPath("$.items[1].slug").value(LICI))
+                .andExpect(jsonPath("$.items[1].priceFrom").value(49000))
+                .andExpect(jsonPath("$.items[1].priceConfirmedAt").value("2026-10-12"));
     }
 
     @Test
@@ -127,8 +145,8 @@ class VenueSearchTests {
         assertThat(slugs("date=2026-12-11&from=19:00&to=21:00&maxPrice=55000")).isEmpty();
         // Thursday evening: Couple box 50k
         assertThat(slugs("date=2026-12-10&from=19:00&to=21:00&maxPrice=55000")).containsExactly(DEMO);
-        // 01:00 Friday still belongs to "Thursday 18:00 - 02:00"
-        assertThat(slugs("date=2026-12-11&from=00:30&to=01:30&maxPrice=50000")).containsExactly(DEMO);
+        // 01:00 Friday still belongs to "Thursday 18:00 - 02:00"; Musicbox 68's Friday starts at 00:00 (Box 1 30k)
+        assertThat(slugs("date=2026-12-11&from=00:30&to=01:30&maxPrice=50000")).containsExactlyInAnyOrder(DEMO, MB68);
     }
 
     @Test
@@ -177,6 +195,8 @@ class VenueSearchTests {
                 .andExpect(jsonPath("$.name").value("Lici Music Box"))
                 .andExpect(jsonPath("$.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.chain.slug").value("lici"))
+                .andExpect(jsonPath("$.chain.activeVenues").value(activeInChain("lici")))
+                .andExpect(jsonPath("$.roomTypes[0].rooms").isNumber())
                 .andExpect(jsonPath("$.openingHours.length()").value(7))
                 .andExpect(jsonPath("$.priceList.origin").value("ADMIN"))
                 .andExpect(jsonPath("$.priceList.confirmedAt").value("2026-10-12"))
@@ -202,11 +222,59 @@ class VenueSearchTests {
         mvc.perform(get("/api/venues/man-mat-music-box-cau-giay"))
                 .andExpect(jsonPath("$.events.length()").value(1))
                 .andExpect(jsonPath("$.events[0].type").value("PROMOTION"));
-        search("q=man mat").andExpect(jsonPath("$.items[?(@.slug == 'man-mat-music-box-cau-giay')].hasActiveEvent", hasItem(true)));
+        search("q=man mat")
+                .andExpect(jsonPath("$.items[?(@.slug == 'man-mat-music-box-cau-giay')].hasActiveEvent", hasItem(true)))
+                .andExpect(jsonPath("$.items[?(@.slug == 'man-mat-music-box-cau-giay')].hasPromotion", hasItem(true)));
 
         clock.set(LocalDateTime.of(2026, 11, 12, 0, 0));       // sau end_date 11/11
         mvc.perform(get("/api/venues/man-mat-music-box-cau-giay"))
                 .andExpect(jsonPath("$.events.length()").value(0));
+    }
+
+    @Test
+    void onlyPromotionsCountAsDeals() throws Exception {
+        clock.set(LocalDateTime.of(2026, 12, 10, 12, 0));
+        long sol = venueId(SOL);
+        long event = jdbc.sql("""
+                INSERT INTO events (venue_id, type, title, start_date, end_date)
+                VALUES (?, 'TEMP_CLOSED', 'Nghỉ sửa chữa', DATE '2026-12-09', DATE '2026-12-12') RETURNING id
+                """).param(sol).query(Long.class).single();
+        try {
+            search("q=sol")
+                    .andExpect(jsonPath("$.items[?(@.slug == '" + SOL + "')].hasActiveEvent", hasItem(true)))
+                    .andExpect(jsonPath("$.items[?(@.slug == '" + SOL + "')].hasPromotion", hasItem(false)));
+        } finally {
+            jdbc.sql("DELETE FROM events WHERE id = ?").param(event).update();
+        }
+    }
+
+    @Test
+    void mapBoundsLimitTheArea() throws Exception {
+        // about 1 km around the demo venue (21.0309, 105.7826)
+        String box = "south=21.025&north=21.037&west=105.776&east=105.789";
+        String body = search(box + "&size=200").andReturn().getResponse().getContentAsString();
+        List<String> slugs = JsonPath.read(body, "$.items[*].slug");
+        List<Double> lats = JsonPath.read(body, "$.items[*].lat");
+        List<Double> lngs = JsonPath.read(body, "$.items[*].lng");
+        assertThat(slugs).contains(DEMO).doesNotContain(SOL);
+        assertThat(lats).allMatch(lat -> lat >= 21.025 && lat <= 21.037);
+        assertThat(lngs).allMatch(lng -> lng >= 105.776 && lng <= 105.789);
+
+        mvc.perform(get("/api/venues?south=21.037&north=21.025&west=105.776&east=105.789"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/venues?south=21.025&north=21.037&west=105.776"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/venues?" + box + "&lat=21.03&lng=105.78"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void ownerFlagIsInSearchResults() throws Exception {
+        String body = search("size=200").andReturn().getResponse().getContentAsString();
+        List<Boolean> owned = JsonPath.read(body, "$.items[*].hasOwner");
+        long withOwner = jdbc.sql("SELECT count(*) FROM venues WHERE status = 'ACTIVE' AND owner_id IS NOT NULL")
+                .query(Long.class).single();
+        assertThat(owned.stream().filter(Boolean::booleanValue).count()).isEqualTo(withOwner);
     }
 
     @Test
@@ -215,7 +283,7 @@ class VenueSearchTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("MERGED"))
                 .andExpect(jsonPath("$.redirectTo").value("man-mat-station-music-box"));
-        mvc.perform(get("/api/venues/silk-sonic-music-box-nintendo-game"))
+        mvc.perform(get("/api/venues/" + HIDDEN))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("VENUE_NOT_FOUND"));
         mvc.perform(get("/api/venues/khong-ton-tai")).andExpect(status().isNotFound());
@@ -235,6 +303,11 @@ class VenueSearchTests {
                 .andReturn().getResponse().getContentAsString();
         List<String> chains = JsonPath.read(body, "$.venues[*].chain.slug");
         assertThat(chains).hasSizeGreaterThan(1).allMatch("lici"::equals);
+        long closed = jdbc.sql("""
+                SELECT count(*) FROM venues v JOIN chains c ON c.id = v.chain_id
+                WHERE c.slug = 'lici' AND v.status = 'CLOSED'
+                """).query(Long.class).single();
+        assertThat(((Number) JsonPath.read(body, "$.closedVenues")).longValue()).isEqualTo(closed);
         mvc.perform(get("/api/chains/khong-ton-tai")).andExpect(status().isNotFound());
     }
 
@@ -247,6 +320,13 @@ class VenueSearchTests {
     private List<String> slugs(String query) throws Exception {
         String body = search(query).andReturn().getResponse().getContentAsString();
         return JsonPath.read(body, "$.items[*].slug");
+    }
+
+    private long activeInChain(String chainSlug) {
+        return jdbc.sql("""
+                SELECT count(*) FROM venues v JOIN chains c ON c.id = v.chain_id
+                WHERE c.slug = ? AND v.status = 'ACTIVE'
+                """).param(chainSlug).query(Long.class).single();
     }
 
     private long venueId(String slug) {

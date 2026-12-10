@@ -77,7 +77,7 @@ class CrawlWorkerTests {
         venueId = ((Number) page.get("venue_id")).longValue();
         apify.reset();
         llm.reset();
-        llm.post = (text, venue) -> new PostResult("IRRELEVANT", 0.9, null, List.of(), "Không liên quan");
+        llm.post = (text, venue) -> new PostResult("IRRELEVANT", 0.9, null, List.of(), null, "Không liên quan");
         clock.set(NOW.toLocalDateTime());
     }
 

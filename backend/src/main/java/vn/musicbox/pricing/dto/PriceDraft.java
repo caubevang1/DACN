@@ -17,10 +17,6 @@ public record PriceDraft(LocalDate effectiveFrom, List<RoomTypeDraft> roomTypes,
         warnings = warnings == null ? List.of() : warnings;
     }
 
-    public PriceDraft withWarnings(List<String> newWarnings) {
-        return new PriceDraft(effectiveFrom, roomTypes, rules, notes, newWarnings);
-    }
-
     public record RoomTypeDraft(String name, Integer minCapacity, Integer maxCapacity) {
     }
 

@@ -32,6 +32,8 @@ import vn.musicbox.shared.storage.FileStorage.StoredFile;
 public class OwnerRequestService {
 
     public static final Set<String> SCOPES = Set.of("VENUE", "PRICE_LIST", "EVENTS", "OTHER");
+    /** OWNER: holds the business licence; MANAGER: runs the venue for the owner; FANPAGE: admin of its page. */
+    public static final Set<String> ROLES = Set.of("OWNER", "MANAGER", "FANPAGE", "OTHER");
     private static final Map<String, String> SCOPE_LABEL = Map.of("VENUE", "gỡ quán khỏi hệ thống",
             "PRICE_LIST", "gỡ bảng giá", "EVENTS", "gỡ các sự kiện", "OTHER", "gỡ thông tin");
 
@@ -56,26 +58,33 @@ public class OwnerRequestService {
 
     // ------------------------------------------------------------------ claims
 
-    public long claim(long userId, long venueId, byte[] evidence, String message) {
+    public long claim(long userId, long venueId, String role, List<byte[]> evidence, String message) {
         String note = message == null || message.isBlank() ? null : message.strip();
         if (note != null && note.length() > 1000) {
             throw ApiException.badRequest("CLAIM_MESSAGE_TOO_LONG", "Lời nhắn tối đa 1000 ký tự");
         }
-        if (evidence == null || evidence.length == 0) {
+        if (role != null && !ROLES.contains(role)) {
+            throw ApiException.badRequest("CLAIM_ROLE_INVALID", "Chọn vai trò của bạn ở quán");
+        }
+        if ("OTHER".equals(role) && note == null) {
+            throw ApiException.badRequest("CLAIM_MESSAGE_REQUIRED", "Ghi rõ lý do trong lời nhắn");
+        }
+        if (evidence.isEmpty()) {
             throw ApiException.badRequest("EVIDENCE_REQUIRED", "Cần gửi kèm bằng chứng sở hữu quán");
         }
         checkClaimable(userId, venue(venueId));
-        String key = files.store(evidence);
-        return files.orDelete(key, () -> tx.execute(s -> {
+        List<String> keys = files.storeAll(evidence);
+        return files.orDelete(keys, () -> tx.execute(s -> {
             VenueLock venue = venue(venueId);
             checkClaimable(userId, venue);
             long id;
             try {
-                id = repo.insertClaim(venueId, userId, key, note);
+                id = repo.insertClaim(venueId, userId, role, keys, note);
             } catch (DuplicateKeyException e) {
                 throw ApiException.conflict("CLAIM_PENDING", "Bạn đã gửi yêu cầu nhận quán này, đang chờ duyệt");
             }
-            audit.record(userId, "CLAIM_CREATED", "owner_claim", id, null, Map.of("venueId", venueId));
+            audit.record(userId, "CLAIM_CREATED", "owner_claim", id, null,
+                    role == null ? Map.of("venueId", venueId) : Map.of("venueId", venueId, "role", role));
             return id;
         }));
     }
@@ -121,7 +130,7 @@ public class OwnerRequestService {
     // ------------------------------------------------------------------ removal requests
 
     /** The owner may send without evidence; anyone else must prove they speak for the venue. */
-    public long requestRemoval(long userId, long venueId, String scope, String reason, byte[] evidence) {
+    public long requestRemoval(long userId, long venueId, String scope, String reason, List<byte[]> evidence) {
         if (scope == null || !SCOPES.contains(scope)) {
             throw ApiException.badRequest("REMOVAL_SCOPE_INVALID", "Chọn nội dung cần gỡ");
         }
@@ -134,16 +143,15 @@ public class OwnerRequestService {
             throw ApiException.conflict("VENUE_MERGED", "Quán đã được gộp vào quán khác");
         }
         boolean owner = venue.ownerId() != null && venue.ownerId() == userId;
-        boolean hasFile = evidence != null && evidence.length > 0;
-        if (!owner && !hasFile) {
+        if (!owner && evidence.isEmpty()) {
             throw ApiException.badRequest("EVIDENCE_REQUIRED",
                     "Cần gửi kèm bằng chứng bạn là chủ hoặc đại diện của quán");
         }
-        String key = hasFile ? files.store(evidence) : null;
-        return files.orDelete(key, () -> tx.execute(s -> {
+        List<String> keys = files.storeAll(evidence);
+        return files.orDelete(keys, () -> tx.execute(s -> {
             long id;
             try {
-                id = repo.insertRemoval(venueId, userId, scope, text, key);
+                id = repo.insertRemoval(venueId, userId, scope, text, keys);
             } catch (DuplicateKeyException e) {
                 throw ApiException.conflict("REMOVAL_PENDING", "Bạn đã gửi yêu cầu gỡ thông tin của quán này, đang chờ xử lý");
             }
@@ -209,8 +217,9 @@ public class OwnerRequestService {
         return new RequestPage(repo.list(kind, "ALL".equals(status) ? null : status, limit), repo.pending(kind));
     }
 
-    public StoredFile evidence(Kind kind, long id) {
-        String key = repo.evidenceKey(kind, id)
+    /** Evidence file {@code index} (0-based) of a request. */
+    public StoredFile evidence(Kind kind, long id, int index) {
+        String key = repo.evidenceKey(kind, id, index)
                 .orElseThrow(() -> ApiException.notFound("EVIDENCE_NOT_FOUND", "Yêu cầu này không có tệp bằng chứng"));
         return files.get(key);
     }

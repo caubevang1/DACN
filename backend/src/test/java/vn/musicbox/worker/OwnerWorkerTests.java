@@ -29,6 +29,8 @@ import vn.musicbox.job.JobQueue;
 import vn.musicbox.job.JobRunner;
 import vn.musicbox.job.JobTypes;
 import vn.musicbox.llm.LlmResults.EventItem;
+import vn.musicbox.llm.LlmResults.HoursItem;
+import vn.musicbox.llm.LlmResults.OpeningHoursResult;
 import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 import vn.musicbox.llm.LlmResults.RoomTypeItem;
@@ -98,7 +100,7 @@ class OwnerWorkerTests {
     void ownerPostWithChangesAwaitsTheOwnerAndNotifiesThem() {
         long source = ownerSource("Bảng giá mới từ 1/1 và khuyến mãi khai trương");
         llm.post = (text, v) -> new PostResult("PRICE_CHANGE", 0.9, price(50000),
-                List.of(new EventItem("PROMOTION", "Giảm 20% tuần đầu", null, "2026-12-10", "2026-12-17")), null);
+                List.of(new EventItem("PROMOTION", "Giảm 20% tuần đầu", null, "2026-12-10", "2026-12-17")), null, null);
         run(JobTypes.READ_POST, "sourceId", source);
 
         assertThat(jdbc.sql("SELECT target_type || ':' || status FROM proposals WHERE source_id = ? ORDER BY target_type")
@@ -116,7 +118,7 @@ class OwnerWorkerTests {
     @Test
     void ownerPostWithNothingNewTellsTheOwnerWithoutProposals() {
         long source = ownerSource("Bảng giá như cũ");
-        llm.post = (text, v) -> new PostResult("PRICE_CHANGE", 0.9, price(40000), List.of(), null);
+        llm.post = (text, v) -> new PostResult("PRICE_CHANGE", 0.9, price(40000), List.of(), null, null);
         run(JobTypes.READ_POST, "sourceId", source);
         assertThat(result(source)).isEqualTo("NO_NEW_INFO");
         assertThat(jdbc.sql("SELECT count(*) FROM proposals WHERE source_id = ?").param(source).query(Long.class).single())
@@ -126,10 +128,40 @@ class OwnerWorkerTests {
         // same post sent again after a change was proposed: the existing proposal is not duplicated
         long first = ownerSource("Giá mới");
         long again = ownerSource("Giá mới");
-        llm.post = (text, v) -> new PostResult("PRICE_CHANGE", 0.9, price(55000), List.of(), null);
+        llm.post = (text, v) -> new PostResult("PRICE_CHANGE", 0.9, price(55000), List.of(), null, null);
         run(JobTypes.READ_POST, "sourceId", first);
         run(JobTypes.READ_POST, "sourceId", again);
         assertThat(result(again)).isEqualTo("NO_NEW_INFO");
+    }
+
+    @Test
+    void aNewWeeklyScheduleBecomesAnOpeningHoursProposalUnlessItIsTheSameOrInvalid() {
+        owner.sql("INSERT INTO opening_hours (venue_id, weekday, open_time, close_time) VALUES (?, 1, '09:00', '23:00')")
+                .param(venue).update();
+        long same = ownerSource("Giờ như cũ");
+        llm.post = (text, v) -> new PostResult("HOURS", 0.9, null, List.of(),
+                new OpeningHoursResult(List.of(new HoursItem(List.of(1), "09:00", "23:00")), null), null);
+        run(JobTypes.READ_POST, "sourceId", same);
+        assertThat(result(same)).isEqualTo("NO_NEW_INFO");
+
+        long overlapping = ownerSource("Giờ lỗi");
+        llm.post = (text, v) -> new PostResult("HOURS", 0.9, null, List.of(), new OpeningHoursResult(
+                List.of(new HoursItem(List.of(1), "18:00", "04:00"), new HoursItem(List.of(2), "03:00", "10:00")), null),
+                null);
+        run(JobTypes.READ_POST, "sourceId", overlapping);
+        assertThat(result(overlapping)).isEqualTo("IRRELEVANT");
+
+        long changed = ownerSource("Từ 15/12 quán mở 9h - 2h sáng hằng ngày");
+        llm.post = (text, v) -> new PostResult("HOURS", 0.8, null, List.of(), new OpeningHoursResult(
+                List.of(new HoursItem(List.of(1, 2, 3, 4, 5, 6, 7), "09:00", "02:00")), "2026-12-15"), "Giờ mới");
+        run(JobTypes.READ_POST, "sourceId", changed);
+        Map<String, Object> p = jdbc.sql("""
+                SELECT target_type, status, jsonb_array_length(content -> 'hours') AS ranges,
+                       content ->> 'effectiveFrom' AS effective
+                FROM proposals WHERE source_id = ?""").param(changed).query().singleRow();
+        assertThat(p).containsEntry("target_type", "OPENING_HOURS").containsEntry("status", "AWAITING_OWNER")
+                .containsEntry("ranges", 7).containsEntry("effective", "2026-12-15");
+        assertThat((String) notification().get("content")).contains("có thay đổi về giờ mở cửa");
     }
 
     @Test
@@ -161,7 +193,7 @@ class OwnerWorkerTests {
         long id = owner.sql("""
                 INSERT INTO notifications (user_id, type, content, link) VALUES (?, 'CHANGES_TO_CONFIRM', 'Có 2 thay đổi', '/owner')
                 RETURNING id""").param(ownerId).query(Long.class).single();
-        run(JobTypes.SEND_EMAIL, "notificationId", id);   // legacy job type; SMTP_HOST is empty in tests
+        run(JobTypes.SEND_NOTIFICATION, "notificationId", id);   // SMTP_HOST is empty in tests
         assertThat(emailStatus(id)).isEqualTo("SKIPPED");
 
         List<SimpleMailMessage> sent = new ArrayList<>();

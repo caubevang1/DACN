@@ -4,5 +4,7 @@ spring:
     locations: classpath:db/migration,filesystem:../database/seed
 
 musicbox:
+  seed:
+    avatars-dir: ../database/seed/avatars   # fanpage profile pictures, loaded by the worker
   auth:
     cookie-secure: false        # dev runs on http://localhost

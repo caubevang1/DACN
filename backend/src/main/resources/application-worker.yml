@@ -50,6 +50,7 @@ musicbox:
     # fanpage collection; empty token = scheduled crawls are not queued
     token: ${APIFY_TOKEN:}
     actor: ${APIFY_ACTOR:apify~facebook-posts-scraper}
+    page-actor: ${APIFY_PAGE_ACTOR:apify~facebook-pages-scraper}   # page profile picture (venue avatar)
     posts-per-run: 10
   crawl:
     cron: "0 30 7,19 * * *"     # 07:30 and 19:30 Hanoi time

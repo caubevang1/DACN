@@ -26,6 +26,7 @@ import vn.musicbox.venue.repository.VenueDetailRepository.ChainRow;
 import vn.musicbox.venue.repository.VenueDetailRepository.PriceListRow;
 import vn.musicbox.venue.repository.VenueDetailRepository.VenueRow;
 import vn.musicbox.venue.repository.VenueSearchRepository;
+import vn.musicbox.venue.repository.VenueSearchRepository.Bounds;
 import vn.musicbox.venue.repository.VenueSearchRepository.Criteria;
 
 /** Read-only venue lookups for users: list, detail, chains. */
@@ -35,6 +36,10 @@ public class VenueQueryService {
 
     /** Price lists confirmed longer ago than this show a "may have changed" label. */
     public static final int STALE_AFTER_DAYS = 90;
+
+    /** Every matching venue by name, up to 200. */
+    private static final VenueSearchParams ALL_BY_NAME = new VenueSearchParams(null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, null, null, "name", 0, 200);
 
     private final VenueSearchRepository search;
     private final VenueDetailRepository detail;
@@ -47,7 +52,12 @@ public class VenueQueryService {
     }
 
     public VenuePage search(VenueSearchParams p) {
-        return search.search(criteria(p, null), LocalDateTime.now(clock));
+        return search.search(criteria(p, chainId(p), null), LocalDateTime.now(clock));
+    }
+
+    /** The same search among the active venues the user saved. */
+    public VenuePage saved(long userId, VenueSearchParams p) {
+        return search.search(criteria(p, chainId(p), userId), LocalDateTime.now(clock));
     }
 
     public List<WardCount> wards() {
@@ -71,16 +81,15 @@ public class VenueQueryService {
                 v.phone(), v.chain(), v.fanpageUrl(), v.minBookingMinutes(),
                 "ACTIVE".equals(v.status()) && v.openNow(),
                 detail.openingHours(v.id()), roomTypes, priceList, detail.events(v.id(), now.toLocalDate()),
-                v.hasOwner());
+                v.hasOwner(), v.onlineBooking(), v.avatarUrl());
     }
 
     public ChainDetail chain(String slug) {
         ChainRow chain = detail.chainBySlug(slug)
                 .orElseThrow(() -> ApiException.notFound("CHAIN_NOT_FOUND", "Không tìm thấy chuỗi quán"));
-        VenueSearchParams all = new VenueSearchParams(null, null, null, null, null, null, null, null, null, null,
-                null, null, "name", 0, 200);
-        VenuePage venues = search.search(criteria(all, chain.id()), LocalDateTime.now(clock));
-        return new ChainDetail(chain.slug(), chain.name(), venues.items());
+        VenuePage venues = search.search(criteria(ALL_BY_NAME, chain.id(), null), LocalDateTime.now(clock));
+        return new ChainDetail(chain.slug(), chain.name(), venues.items(), chain.closedVenues(), chain.fanpageUrl(),
+                chain.latestClose());
     }
 
     private PriceListView priceList(PriceListRow pl, List<RoomTypeView> roomTypes, LocalDate today) {
@@ -99,7 +108,14 @@ public class VenueQueryService {
                 groups);
     }
 
-    private Criteria criteria(VenueSearchParams p, Long chainId) {
+    private Long chainId(VenueSearchParams p) {
+        if (p.chain() == null || p.chain().isBlank()) {
+            return null;
+        }
+        return detail.chainBySlug(p.chain().trim()).map(ChainRow::id).orElse(-1L);   // unknown chain: no rows
+    }
+
+    private Criteria criteria(VenueSearchParams p, Long chainId, Long savedBy) {
         LocalDateTime from = null;
         LocalDateTime to = null;
         if (p.hasTimeWindow()) {
@@ -110,9 +126,18 @@ public class VenueQueryService {
                 to = to.plusDays(1);          // 23:00 - 01:00: runs into the next day
             }
         }
-        return new Criteria(blankToNull(p.q()), p.lat(), p.lng(), p.hasPoint() ? p.radiusOrDefault() : null,
-                blankToNull(p.ward()), chainId, p.people(), p.minPrice(), p.maxPrice(), from, to,
-                Boolean.TRUE.equals(p.openNow()), p.sort(), p.pageOrDefault(), p.sizeOrDefault());
+        Bounds bounds = p.hasBounds() ? new Bounds(p.south(), p.west(), p.north(), p.east()) : null;
+        return new Criteria(blankToNull(p.q()), p.lat(), p.lng(), p.hasPoint() ? p.radiusOrDefault() : null, bounds,
+                wards(p.ward()), chainId, savedBy, p.people(), p.minPrice(), p.maxPrice(), from, to,
+                Boolean.TRUE.equals(p.openNow()), Boolean.TRUE.equals(p.promotion()),
+                Boolean.TRUE.equals(p.overnight()), p.sort(), p.pageOrDefault(), p.sizeOrDefault());
+    }
+
+    private static List<String> wards(List<String> chosen) {
+        if (chosen == null) {
+            return List.of();
+        }
+        return chosen.stream().filter(w -> w != null && !w.isBlank()).map(String::trim).distinct().toList();
     }
 
     private static String blankToNull(String s) {

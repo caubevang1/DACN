@@ -44,7 +44,7 @@ public class FakeLlmGateway implements LlmGateway {
     }
 
     @Override
-    public PostResult readPost(String text, ImageInput image, VenueContext venue) {
+    public PostResult readPost(String text, List<ImageInput> images, VenueContext venue) {
         calls.add("post:" + venue.name());
         return require(post).apply(text, venue);
     }

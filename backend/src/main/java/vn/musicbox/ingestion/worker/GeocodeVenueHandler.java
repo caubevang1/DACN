@@ -30,7 +30,7 @@ public class GeocodeVenueHandler implements JobHandler {
     /** Below this distance the location counts as unchanged. */
     static final double SAME_PLACE_METERS = 30;
     /** Large move from the current point: OSM may lack the house number, so the reviewer should check the map. */
-    static final double FAR_MOVE_METERS = 300;
+    public static final double FAR_MOVE_METERS = 300;
 
     private static final Logger log = LoggerFactory.getLogger(GeocodeVenueHandler.class);
 

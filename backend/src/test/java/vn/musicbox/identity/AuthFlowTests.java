@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -17,13 +18,16 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import com.jayway.jsonpath.JsonPath;
 
 import jakarta.servlet.http.Cookie;
 import vn.musicbox.ApiIntegrationTest;
+import vn.musicbox.MutableClock;
 import vn.musicbox.identity.controller.RefreshCookie;
+import vn.musicbox.identity.service.LoginThrottle;
 
 @ApiIntegrationTest
 class AuthFlowTests {
@@ -35,6 +39,9 @@ class AuthFlowTests {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    MutableClock clock;
 
     // ---------------------------------------------------------------- register, login
 
@@ -252,6 +259,117 @@ class AuthFlowTests {
                 .andExpect(jsonPath("$[0].slug").value(slug));
         mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + s.access()))
                 .andExpect(jsonPath("$.owner").value(true));
+    }
+
+    // ---------------------------------------------------------------- forgot password, logout everywhere
+
+    @Test
+    void forgotPasswordQueuesOneEmailAndNeverRevealsAccounts() throws Exception {
+        String email = uniqueEmail();
+        Session s = register(email);
+        long userId = ((Number) JsonPath.read(mvc.perform(get("/api/me")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + s.access())).andReturn().getResponse()
+                .getContentAsString(), "$.id")).longValue();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(json(post("/api/auth/password/forgot"), "{\"email\": \"%s\"}".formatted(email.toUpperCase())))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(json(post("/api/auth/password/forgot"), "{\"email\": \"%s\"}".formatted(uniqueEmail())))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("SELECT count(*) FROM jobs WHERE type = 'send_password_reset' AND payload ->> 'userId' = ?")
+                .param(String.valueOf(userId)).query(Long.class).single()).isEqualTo(1);
+        // the API never sees the raw token: the job only carries the user id
+        assertThat(jdbc.sql("SELECT payload::text FROM jobs WHERE type = 'send_password_reset' AND payload ->> 'userId' = ?")
+                .param(String.valueOf(userId)).query(String.class).single()).doesNotContain("token");
+    }
+
+    @Test
+    void resetLinkSetsANewPasswordOnceAndSignsOutEverywhere() throws Exception {
+        String email = uniqueEmail();
+        Session s = register(email);
+        long userId = jdbc.sql("SELECT id FROM users WHERE email = ?").param(email).query(Long.class).single();
+        String token = "lien-ket-thu-" + UUID.randomUUID();
+        jdbc.sql("INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, now() + interval '30 minutes')")
+                .params(userId, vn.musicbox.identity.service.SecretTokens.hash(token)).update();
+
+        mvc.perform(json(post("/api/auth/password/reset"), """
+                {"token": "%s", "newPassword": "matkhaumoi1"}""".formatted(token)))
+                .andExpect(status().isNoContent());
+        login(email, "matkhaumoi1");
+        mvc.perform(json(post("/api/auth/login"), """
+                {"email": "%s", "password": "%s"}""".formatted(email, PASSWORD)))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, s.refresh())))
+                .andExpect(status().isUnauthorized());
+        assertThat(auditCount(email, "PASSWORD_RESET")).isEqualTo(1);
+
+        // used up
+        mvc.perform(json(post("/api/auth/password/reset"), """
+                {"token": "%s", "newPassword": "matkhaumoi2"}""".formatted(token)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("RESET_LINK_INVALID"));
+        Session again = login(email, "matkhaumoi1");
+        mvc.perform(get("/api/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + again.access()))
+                .andExpect(jsonPath("$.passwordChangedAt").isNotEmpty());
+    }
+
+    @Test
+    void logoutEverywhereRevokesThisAndOtherSessions() throws Exception {
+        String email = uniqueEmail();
+        Session first = register(email);
+        Session second = login(email, PASSWORD);
+        mvc.perform(post("/api/auth/logout-all").header(HttpHeaders.AUTHORIZATION, "Bearer " + second.access()))
+                .andExpect(status().isNoContent())
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, org.hamcrest.Matchers.containsString("Max-Age=0")));
+        for (Session s : new Session[] { first, second }) {
+            mvc.perform(post("/api/auth/refresh").cookie(new Cookie(RefreshCookie.NAME, s.refresh())))
+                    .andExpect(status().isUnauthorized());
+        }
+    }
+
+    // ---------------------------------------------------------------- failed logins
+
+    @Test
+    void tooManyWrongPasswordsBlockTheEmailUntilTheWindowEnds() throws Exception {
+        String email = uniqueEmail();
+        String other = uniqueEmail();
+        register(email);
+        register(other);
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 0));
+        try {
+            for (int i = 0; i < LoginThrottle.FAILURES_PER_EMAIL; i++) {
+                attempt(email, "sai-mat-khau", "203.0.113.1").andExpect(status().isUnauthorized());
+            }
+            // the right password is refused too, from any address and in any letter case
+            attempt(email.toUpperCase(), PASSWORD, "203.0.113.2").andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.code").value("TOO_MANY_LOGINS"));
+            attempt(other, PASSWORD, "203.0.113.1").andExpect(status().isOk());
+            clock.set(LocalDateTime.of(2026, 12, 10, 10, 15));
+            attempt(email, PASSWORD, "203.0.113.1").andExpect(status().isOk());
+        } finally {
+            clock.reset();
+        }
+    }
+
+    @Test
+    void tooManyFailuresFromOneAddressBlockThatAddress() throws Exception {
+        String email = uniqueEmail();
+        register(email);
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 0));
+        try {
+            for (int i = 0; i < LoginThrottle.FAILURES_PER_IP; i++) {
+                attempt(uniqueEmail(), "sai-mat-khau", "203.0.113.9").andExpect(status().isUnauthorized());
+            }
+            attempt(email, PASSWORD, "203.0.113.9").andExpect(status().isTooManyRequests());
+            attempt(email, PASSWORD, "203.0.113.10").andExpect(status().isOk());
+        } finally {
+            clock.reset();
+        }
+    }
+
+    private ResultActions attempt(String email, String password, String ip) throws Exception {
+        return mvc.perform(json(post("/api/auth/login"), """
+                {"email": "%s", "password": "%s"}""".formatted(email, password)).header("X-Forwarded-For", ip));
     }
 
     // ---------------------------------------------------------------- helpers

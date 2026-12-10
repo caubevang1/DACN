@@ -56,6 +56,23 @@ public final class AuthDtos {
             String newPassword) {
     }
 
+    public record ForgotPasswordRequest(
+            @NotBlank(message = "Vui lòng nhập email")
+            @Email(message = "Email không hợp lệ")
+            @Size(max = 254, message = "Email quá dài")
+            String email) {
+    }
+
+    public record ResetPasswordRequest(
+            @NotBlank(message = "Liên kết đặt lại mật khẩu không hợp lệ")
+            @Size(max = 100, message = "Liên kết đặt lại mật khẩu không hợp lệ")
+            String token,
+
+            @NotBlank(message = "Vui lòng nhập mật khẩu mới")
+            @Size(min = 8, max = 72, message = "Mật khẩu dài từ 8 đến 72 ký tự")
+            String newPassword) {
+    }
+
     public record UserResponse(
             long id,
             String email,
@@ -64,6 +81,10 @@ public final class AuthDtos {
             String role,
             boolean owner,
             boolean telegramLinked,
+            /** Telegram @username of the linked chat, when Telegram sent one */
+            String telegramUsername,
+            /** null until the password is first changed or reset */
+            OffsetDateTime passwordChangedAt,
             OffsetDateTime createdAt) {
     }
 

@@ -6,15 +6,30 @@ export type AdminVenueRow = {
   id: number;
   slug: string;
   name: string;
+  address: string | null;
   ward: string | null;
   status: VenueStatus;
   chain: string | null;
   hasLocation: boolean;
   ownerEmail: string | null;
+  ownerName: string | null;
   dataVersion: number;
+  avatarUrl: string | null;
 };
 
-export type AdminVenuePage = { items: AdminVenueRow[]; total: number; page: number; size: number };
+/** missingLocation: venues (not merged) without coordinates, regardless of the filters. */
+export type AdminVenuePage = {
+  items: AdminVenueRow[];
+  total: number;
+  page: number;
+  size: number;
+  missingLocation: number;
+  /** counts over every venue that is not merged, regardless of the filters */
+  stats: { all: number; active: number; missingLocation: number; withOwner: number };
+};
+
+/** GET /api/admin/summary: what waits for an admin (sidebar badges). */
+export type AdminSummary = { proposals: number; claims: number; removals: number; failedJobs: number };
 
 export type ChainOption = { slug: string; name: string };
 
@@ -33,7 +48,11 @@ export type VenueEditView = {
   minBookingMinutes: number;
   dataVersion: number;
   ownerEmail: string | null;
+  avatar: AvatarView;
 };
+
+/** Venue avatar as shown: the uploaded picture wins over the fanpage one. */
+export type AvatarView = { url: string | null; source: "UPLOAD" | "FANPAGE" | null };
 
 export type VenueFormBody = {
   name: string;
@@ -52,9 +71,19 @@ export type VenueFormBody = {
 export type ImportReport = {
   dryRun: boolean;
   total: number;
-  created: { line: number; name: string; slug: string; chain: string | null; newChain: boolean }[];
+  created: {
+    line: number;
+    name: string;
+    slug: string;
+    address: string | null;
+    ward: string | null;
+    chain: string | null;
+    newChain: boolean;
+    hasLocation: boolean;
+  }[];
   skipped: { line: number; name: string; reason: string }[];
-  errors: { line: number; message: string }[];
+  /** rows left out, with what the file said so they can be found */
+  errors: { line: number; name: string | null; address: string | null; ward: string | null; message: string }[];
 };
 
 /** Hanoi bounding box, same as the backend check. */

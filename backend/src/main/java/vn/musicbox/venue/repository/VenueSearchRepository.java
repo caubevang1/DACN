@@ -4,6 +4,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -11,6 +12,7 @@ import java.util.Map;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import vn.musicbox.venue.dto.VenueDtos.AvatarView;
 import vn.musicbox.venue.dto.VenueDtos.ChainRef;
 import vn.musicbox.venue.dto.VenueDtos.VenuePage;
 import vn.musicbox.venue.dto.VenueDtos.VenueSummary;
@@ -37,14 +39,20 @@ public class VenueSearchRepository {
             Double lat,
             Double lng,
             Double radiusKm,
-            String ward,
+            Bounds bounds,
+            /** any of these; empty = everywhere */
+            List<String> wards,
             Long chainId,
+            /** only venues this user saved */
+            Long savedBy,
             Integer people,
             Integer minPrice,
             Integer maxPrice,
             LocalDateTime windowFrom,
             LocalDateTime windowTo,
             boolean openNow,
+            boolean promotion,
+            boolean overnight,
             String sort,
             int page,
             int size) {
@@ -56,6 +64,10 @@ public class VenueSearchRepository {
         boolean hasWindow() {
             return windowFrom != null && windowTo != null;
         }
+    }
+
+    /** Map viewport in WGS84 degrees. */
+    public record Bounds(double south, double west, double north, double east) {
     }
 
     public VenuePage search(Criteria c, LocalDateTime now) {
@@ -90,16 +102,36 @@ public class VenueSearchRepository {
             params.put("lng", c.lng());
             params.put("radiusM", c.radiusKm() * 1000);
         }
-        if (c.ward() != null) {
-            where.append(" AND v.ward = :ward");
-            params.put("ward", c.ward());
+        if (c.bounds() != null) {
+            where.append(" AND v.location::geometry && ST_MakeEnvelope(:west, :south, :east, :north, 4326)");
+            params.put("south", c.bounds().south());
+            params.put("west", c.bounds().west());
+            params.put("north", c.bounds().north());
+            params.put("east", c.bounds().east());
+        }
+        if (!c.wards().isEmpty()) {
+            where.append(" AND v.ward IN (:wards)");
+            params.put("wards", c.wards());
         }
         if (c.chainId() != null) {
             where.append(" AND v.chain_id = :chainId");
             params.put("chainId", c.chainId());
         }
+        if (c.savedBy() != null) {
+            where.append(" AND v.id IN (SELECT s.venue_id FROM saved_venues s WHERE s.user_id = :savedBy)");
+            params.put("savedBy", c.savedBy());
+        }
         if (c.openNow()) {
             where.append(" AND venue_open_at(v.id, :now)");
+        }
+        if (c.promotion()) {
+            where.append(" AND EXISTS (SELECT 1 FROM events e WHERE e.venue_id = v.id AND e.type = 'PROMOTION'"
+                    + " AND e.start_date <= :today AND e.end_date >= :today)");
+        }
+        if (c.overnight()) {
+            // past midnight, or open around the clock; a midnight close is not "overnight"
+            where.append(" AND EXISTS (SELECT 1 FROM opening_hours ho WHERE ho.venue_id = v.id AND ho.overnight"
+                    + " AND (ho.close_time > time '00:00' OR ho.open_time = ho.close_time))");
         }
         if (c.hasWindow()) {
             where.append(" AND venue_open_during(v.id, :wFrom, :wTo)");
@@ -134,9 +166,17 @@ public class VenueSearchRepository {
                        p.price_from, p.price_to, apl.confirmed_at AS price_confirmed_at,
                        venue_open_at(v.id, :now) AS open_now,
                        EXISTS (SELECT 1 FROM events e
-                               WHERE e.venue_id = v.id AND e.start_date <= :today AND e.end_date >= :today) AS has_event
+                               WHERE e.venue_id = v.id AND e.start_date <= :today AND e.end_date >= :today) AS has_event,
+                       EXISTS (SELECT 1 FROM events e
+                               WHERE e.venue_id = v.id AND e.type = 'PROMOTION'
+                                 AND e.start_date <= :today AND e.end_date >= :today) AS has_promotion,
+                       v.owner_id IS NOT NULL AS has_owner,
+                       %s AS avatar_key,
+                       venue_closes_at(v.id, :now) AS closes_at,
+                       CASE WHEN venue_open_at(v.id, :now) THEN NULL ELSE venue_next_open(v.id, :now) END AS opens_at
                 FROM venues v
                 LEFT JOIN chains c ON c.id = v.chain_id
+                LEFT JOIN venue_pages vp ON vp.venue_id = v.id
                 LEFT JOIN price_lists apl ON apl.venue_id = v.id AND apl.status = 'ACTIVE'
                 LEFT JOIN LATERAL (
                     SELECT min(r.price_per_hour) AS price_from, max(r.price_per_hour) AS price_to
@@ -149,6 +189,7 @@ public class VenueSearchRepository {
                 """.formatted(
                 c.hasPoint() ? "round(ST_Distance(v.location, " + POINT + "))::int" : "NULL::int",
                 c.q() != null ? "word_similarity(search_text(:q), search_text(v.name))" : "NULL::real",
+                VenueAvatarRepository.SHOWN_KEY,
                 ruleCond,
                 where,
                 orderBy(c));
@@ -198,7 +239,11 @@ public class VenueSearchRepository {
                 (Integer) rs.getObject("price_to"),
                 rs.getObject("price_confirmed_at", LocalDate.class),
                 rs.getBoolean("open_now"),
-                rs.getBoolean("has_event"));
+                rs.getBoolean("has_event"),
+                rs.getBoolean("has_promotion"),
+                rs.getBoolean("has_owner"),
+                AvatarView.urlOf(rs.getLong("id"), rs.getString("avatar_key")),
+                rs.getObject("closes_at", LocalTime.class), rs.getObject("opens_at", LocalDateTime.class));
     }
 
     /** LIKE wildcards in the keyword are matched literally. */

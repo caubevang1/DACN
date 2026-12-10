@@ -17,9 +17,12 @@ import vn.musicbox.pricing.service.PriceRuleChecker;
 import vn.musicbox.pricing.service.PriceRuleChecker.Checked;
 import vn.musicbox.review.repository.ProposalRepository;
 import vn.musicbox.shared.exception.ApiException;
+import vn.musicbox.venue.dto.HourRange;
+import vn.musicbox.venue.repository.OpeningHoursRepository;
+import vn.musicbox.venue.service.OpeningHoursRules;
 
 /**
- * Writes official prices and events; shared by admin review, owner confirmation and the owner portal.
+ * Writes official prices, opening hours and events; shared by admin review, owner confirmation and the owner portal.
  * Callers hold the venue lock and run inside a transaction. Every write bumps {@code data_version}.
  */
 @Component
@@ -29,10 +32,12 @@ public class OfficialWriter {
 
     private final ProposalRepository repo;
     private final PriceReadRepository prices;
+    private final OpeningHoursRepository hours;
 
-    public OfficialWriter(ProposalRepository repo, PriceReadRepository prices) {
+    public OfficialWriter(ProposalRepository repo, PriceReadRepository prices, OpeningHoursRepository hours) {
         this.repo = repo;
         this.prices = prices;
+        this.hours = hours;
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -63,6 +68,19 @@ public class OfficialWriter {
         }
         repo.bumpVenue(venueId);
         return new PublishedPrice(listId, old.orElse(null), d.rules().size());
+    }
+
+    /** Checks the week, then replaces the venue's opening hours. Returns the hours it replaced. */
+    public List<HourRange> publishHours(long venueId, List<HourRange> week) {
+        List<String> problems = OpeningHoursRules.problems(week == null ? List.of() : week);
+        if (week == null || week.isEmpty() || !problems.isEmpty()) {
+            throw ApiException.badRequest("OPENING_HOURS_INVALID",
+                    problems.isEmpty() ? "Lịch mở cửa trống" : problems.getFirst()).withProperty("problems", problems);
+        }
+        List<HourRange> before = hours.list(venueId);
+        hours.replace(venueId, OpeningHoursRules.sorted(week));
+        repo.bumpVenue(venueId);
+        return before;
     }
 
     public long publishEvent(long venueId, Long sourceId, EventDraft e) {

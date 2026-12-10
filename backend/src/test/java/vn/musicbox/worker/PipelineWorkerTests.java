@@ -33,6 +33,7 @@ import vn.musicbox.llm.LlmResults.PostResult;
 import vn.musicbox.llm.LlmResults.PriceListResult;
 import vn.musicbox.llm.LlmResults.RoomTypeItem;
 import vn.musicbox.llm.LlmResults.RuleItem;
+import vn.musicbox.llm.Prompts;
 import vn.musicbox.pricing.dto.PriceDraft;
 import vn.musicbox.pricing.repository.PriceReadRepository;
 
@@ -170,14 +171,14 @@ class PipelineWorkerTests {
             assertThat(venue.postedAt()).isEqualTo(LocalDate.of(2026, 12, 5));
             return new PostResult("EVENT", 0.8, null,
                     List.of(new EventItem("promotion", "Giảm 20% khung sáng", "9h - 12h", null, null),
-                            new EventItem("OTHER", "Sự kiện đã qua", null, "2026-11-01", "2026-11-03")),
+                            new EventItem("OTHER", "Sự kiện đã qua", null, "2026-11-01", "2026-11-03")), null,
                     "Bài khuyến mãi");
         };
         run(JobTypes.READ_POST, source);
 
         Map<String, Object> p = proposalOf(source);
         assertThat(p.get("target_type")).isEqualTo("EVENT");
-        assertThat(p.get("prompt_version")).isEqualTo("read-post-v1");
+        assertThat(p.get("prompt_version")).isEqualTo(Prompts.READ_POST);
         String content = (String) p.get("content");
         assertThat(JsonPath.<String>read(content, "$.type")).isEqualTo("PROMOTION");
         assertThat(JsonPath.<String>read(content, "$.startDate")).isEqualTo("2026-12-05");
@@ -189,7 +190,7 @@ class PipelineWorkerTests {
         // another post repeating the event: already pending, nothing new
         long again = postSource(lici, "Nhắc lại: giảm 20% khung sáng", "2026-12-06T09:00:00+07:00");
         llm.post = (text, venue) -> new PostResult("EVENT", 0.8, null,
-                List.of(new EventItem("PROMOTION", "Giảm 20% khung sáng", null, "2026-12-05", null)), null);
+                List.of(new EventItem("PROMOTION", "Giảm 20% khung sáng", null, "2026-12-05", null)), null, null);
         run(JobTypes.READ_POST, again);
         assertThat(count("SELECT count(*) FROM proposals WHERE source_id = ?", again)).isZero();
         assertThat(sourceResult(again)).isEqualTo("NO_NEW_INFO");
@@ -198,7 +199,7 @@ class PipelineWorkerTests {
     @Test
     void irrelevantPostCreatesNothing() {
         long source = postSource(lici, "Quán tuyển nhân viên part-time", "2026-12-05T20:00:00+07:00");
-        llm.post = (text, venue) -> new PostResult("IRRELEVANT", 0.9, null, List.of(), "Tin tuyển dụng");
+        llm.post = (text, venue) -> new PostResult("IRRELEVANT", 0.9, null, List.of(), null, "Tin tuyển dụng");
         run(JobTypes.READ_POST, source);
         assertThat(sourceResult(source)).isEqualTo("IRRELEVANT");
         assertThat(count("SELECT count(*) FROM proposals WHERE source_id = ?", source)).isZero();
@@ -210,7 +211,7 @@ class PipelineWorkerTests {
         llm.post = (text, venue) -> new PostResult("PRICE_CHANGE", 0.85,
                 new PriceListResult(true, 0.85, "2027-01-01", List.of(),
                         List.of(new RuleItem("S-Box", List.of(1, 2, 3, 4, 5, 6, 7), "09:00", "00:00", 40000, false)), null),
-                List.of(), "Đổi giá");
+                List.of(), null, "Đổi giá");
         run(JobTypes.READ_POST, source);
         Map<String, Object> p = proposalOf(source);
         assertThat(p.get("target_type")).isEqualTo("PRICE_LIST");

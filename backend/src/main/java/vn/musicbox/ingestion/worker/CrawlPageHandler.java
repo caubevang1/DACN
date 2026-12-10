@@ -7,7 +7,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.UUID;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,14 +19,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 import vn.musicbox.ingestion.apify.ApifyClient;
 import vn.musicbox.ingestion.apify.ApifyClient.ApifyException;
 import vn.musicbox.ingestion.apify.ApifyClient.Post;
-import vn.musicbox.ingestion.service.SourceAdminService;
 import vn.musicbox.job.Job;
 import vn.musicbox.job.JobFailedException;
 import vn.musicbox.job.JobHandler;
 import vn.musicbox.job.JobQueue;
 import vn.musicbox.job.JobTypes;
-import vn.musicbox.shared.exception.ApiException;
 import vn.musicbox.shared.storage.FileStorage;
+import vn.musicbox.shared.storage.Images;
 
 /**
  * Collects new posts of one venue's fanpage: each new post (by external_post_id, newer than last_post_at)
@@ -173,22 +171,6 @@ public class CrawlPageHandler implements JobHandler {
     /** Null when the image cannot be read; the post is still kept for its text. */
     private String storeImage(String url, LocalDate today) {
         byte[] bytes = apify.download(url, MAX_IMAGE_BYTES);
-        if (bytes == null || bytes.length == 0) {
-            return null;
-        }
-        String mime;
-        try {
-            mime = SourceAdminService.imageType(bytes);
-        } catch (ApiException e) {
-            return null;            // not JPG/PNG/WebP
-        }
-        String ext = switch (mime) {
-            case "image/png" -> "png";
-            case "image/webp" -> "webp";
-            default -> "jpg";
-        };
-        String key = "sources/%d/%02d/%s.%s".formatted(today.getYear(), today.getMonthValue(), UUID.randomUUID(), ext);
-        storage.put(key, bytes, mime);
-        return key;
+        return Images.storeIfImage(storage, "sources/%d/%02d".formatted(today.getYear(), today.getMonthValue()), bytes);
     }
 }

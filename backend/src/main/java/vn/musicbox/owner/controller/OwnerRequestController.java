@@ -1,6 +1,7 @@
 package vn.musicbox.owner.controller;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.http.HttpStatus;
@@ -31,19 +32,18 @@ public class OwnerRequestController {
 
     @PostMapping(path = "/api/venues/{venueId}/claims", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Created> claim(@PathVariable long venueId,
-            @RequestParam(value = "file", required = false) MultipartFile file,
+            @RequestParam(value = "file", required = false) List<MultipartFile> files,
+            @RequestParam(required = false) String role,
             @RequestParam(required = false) String message) throws IOException {
-        byte[] evidence = file == null || file.isEmpty() ? null : file.getBytes();
-        long id = requests.claim(CurrentUser.id(), venueId, evidence, message);
+        long id = requests.claim(CurrentUser.id(), venueId, role, bytes(files), message);
         return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
     }
 
     @PostMapping(path = "/api/venues/{venueId}/removal-requests", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Created> removal(@PathVariable long venueId, @RequestParam String scope,
             @RequestParam String reason,
-            @RequestParam(value = "file", required = false) MultipartFile file) throws IOException {
-        byte[] evidence = file == null || file.isEmpty() ? null : file.getBytes();
-        long id = requests.requestRemoval(CurrentUser.id(), venueId, scope, reason, evidence);
+            @RequestParam(value = "file", required = false) List<MultipartFile> files) throws IOException {
+        long id = requests.requestRemoval(CurrentUser.id(), venueId, scope, reason, bytes(files));
         return ResponseEntity.status(HttpStatus.CREATED).body(new Created(id));
     }
 
@@ -55,5 +55,18 @@ public class OwnerRequestController {
     @GetMapping("/api/me/removal-requests")
     public List<MyRequest> myRemovals() {
         return requests.mine(Kind.REMOVAL, CurrentUser.id());
+    }
+
+    /** Non-empty uploads, in order; several parts may share the name "file". */
+    private static List<byte[]> bytes(List<MultipartFile> files) throws IOException {
+        List<byte[]> out = new ArrayList<>();
+        if (files != null) {
+            for (MultipartFile f : files) {
+                if (f != null && !f.isEmpty()) {
+                    out.add(f.getBytes());
+                }
+            }
+        }
+        return out;
     }
 }

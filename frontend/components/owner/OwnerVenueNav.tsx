@@ -1,38 +1,70 @@
 "use client";
 
+import { ChevronDown, ChevronLeft, ExternalLink } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { VenueThumb } from "@/components/common/VenueThumb";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ownerVenueStatus } from "@/lib/ui/status";
+import { useCurrentOwnerVenue, venueIdInPath } from "./useCurrentOwnerVenue";
 
-/** Tabs of one venue in the owner portal; the venue id comes from the path. */
+/**
+ * Bar above every venue page of the owner portal: back to today, the venue being worked on (switching keeps the
+ * section) and its public page. Each page sets its own heading.
+ */
 export default function OwnerVenueNav() {
   const pathname = usePathname();
-  const venueId = /^\/owner\/venues\/(\d+)/.exec(pathname)?.[1];
-  if (!venueId) return null;
-  const base = `/owner/venues/${venueId}`;
-  const links = [
-    { href: `${base}/schedule`, label: "Lịch đặt" },
-    { href: base, label: "Thông tin và bảng giá" },
-    { href: `${base}/submit`, label: "Gửi bài mới" },
-    { href: `${base}/confirm`, label: "Xác nhận thay đổi" },
-  ];
+  const router = useRouter();
+  const { venues, current } = useCurrentOwnerVenue(pathname);
+  if (!venueIdInPath(pathname)) return null;
+
+  const switchTo = (id: string) => router.push(pathname.replace(/^\/owner\/venues\/\d+/, `/owner/venues/${id}`));
+
   return (
-    <nav aria-label="Quản lý quán" className="flex flex-wrap gap-2 text-sm">
-      <Link href="/owner" className="rounded-full px-3 py-1 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100">
-        ← Quán của tôi
+    <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-5 pt-5 md:px-12">
+      <Link href="/owner" className="flex items-center gap-1 text-sm text-text-secondary hover:text-foreground">
+        <ChevronLeft className="size-4" aria-hidden />
+        Hôm nay
       </Link>
-      {links.map((l) => {
-        const active = pathname === l.href;
-        return (
-          <Link
-            key={l.href}
-            href={l.href}
-            aria-current={active ? "page" : undefined}
-            className={`rounded-full px-3 py-1 ${active ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "border border-zinc-300 dark:border-zinc-700"}`}
-          >
-            {l.label}
-          </Link>
-        );
-      })}
-    </nav>
+      <div className="flex min-w-0 items-center gap-3">
+        {venues === null ? (
+          <Skeleton className="h-10 w-56 rounded-full" />
+        ) : (
+          current && (
+            <>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild disabled={venues.length < 2}>
+                  <Button variant="outline" className="h-10 max-w-[min(360px,70vw)] rounded-full pr-3 pl-1.5 disabled:opacity-100">
+                    <VenueThumb name={current.name} src={current.avatarUrl} className="size-7 rounded-full text-[10px]" />
+                    <span className="truncate">{current.name}</span>
+                    <StatusBadge status={ownerVenueStatus(current.status)} className="max-sm:hidden" />
+                    {venues.length > 1 && <ChevronDown aria-hidden />}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-64">
+                  <DropdownMenuRadioGroup value={String(current.id)} onValueChange={switchTo}>
+                    {venues.map((v) => (
+                      <DropdownMenuRadioItem key={v.id} value={String(v.id)}>
+                        {v.name}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <Link
+                href={`/venues/${current.slug}`}
+                className="flex shrink-0 items-center gap-1 text-sm font-semibold underline underline-offset-2 max-sm:hidden"
+              >
+                Xem trang quán
+                <ExternalLink className="size-3.5" aria-hidden />
+              </Link>
+            </>
+          )
+        )}
+      </div>
+    </div>
   );
 }

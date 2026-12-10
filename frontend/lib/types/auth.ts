@@ -8,6 +8,10 @@ export type User = {
   /** Owns at least one venue */
   owner: boolean;
   telegramLinked: boolean;
+  /** @username of the linked Telegram chat, when Telegram sent one */
+  telegramUsername: string | null;
+  /** null until the password is first changed or reset */
+  passwordChangedAt: string | null;
   createdAt: string;
 };
 

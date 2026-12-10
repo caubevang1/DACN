@@ -3,7 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import FormField, { FormMessage, SubmitButton } from "@/components/auth/FormField";
+import PasswordField from "@/components/auth/PasswordField";
+import { FormField } from "@/components/common/Field";
+import { Notice } from "@/components/common/Notice";
+import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { nextPathFromLocation } from "@/lib/auth/redirect";
@@ -35,23 +38,23 @@ export default function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-      {error && <FormMessage tone="error">{error}</FormMessage>}
       <FormField label="Email" name="email" type="email" autoComplete="email" required autoFocus disabled={pending} />
-      <FormField
-        label="Mật khẩu"
-        name="password"
-        type="password"
-        autoComplete="current-password"
-        required
-        disabled={pending}
-      />
-      <SubmitButton pending={pending}>Đăng nhập</SubmitButton>
-      <p className="text-center text-sm text-zinc-600 dark:text-zinc-400">
-        Chưa có tài khoản?{" "}
-        <Link href="/register" className="font-medium text-zinc-900 underline dark:text-zinc-100">
-          Đăng ký
+      <PasswordField label="Mật khẩu" name="password" autoComplete="current-password" required disabled={pending} />
+      {error && <Notice tone="danger">{error}</Notice>}
+      <Button type="submit" size="lg" className="w-full" loading={pending}>
+        Đăng nhập
+      </Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <Link href="/forgot-password" className="font-semibold underline underline-offset-2">
+          Quên mật khẩu?
         </Link>
-      </p>
+        <span className="text-text-secondary">
+          Chưa có tài khoản?{" "}
+          <Link href="/register" className="font-semibold text-foreground underline underline-offset-2">
+            Đăng ký
+          </Link>
+        </span>
+      </div>
     </form>
   );
 }

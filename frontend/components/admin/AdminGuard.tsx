@@ -1,7 +1,12 @@
 "use client";
 
+import { ShieldX } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
+import { EmptyState } from "@/components/common/EmptyState";
+import { Loading } from "@/components/common/Loading";
+import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth/AuthProvider";
 
 /** Renders children for admins only. The backend still enforces access on every /api/admin call. */
@@ -15,13 +20,26 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
   }, [status, router]);
 
   if (status !== "authenticated" || !user) {
-    return <p className="text-sm text-zinc-500">Đang kiểm tra quyền truy cập…</p>;
+    return (
+      <main className="flex flex-1 items-center justify-center p-6">
+        <Loading label="Đang kiểm tra quyền truy cập…" />
+      </main>
+    );
   }
   if (user.role !== "ADMIN") {
     return (
-      <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300">
-        Trang này chỉ dành cho quản trị viên.
-      </p>
+      <main className="flex flex-1 items-center justify-center p-6">
+        <EmptyState
+          icon={ShieldX}
+          title="Trang này chỉ dành cho quản trị viên"
+          description="Tài khoản của bạn không có quyền quản trị."
+          action={
+            <Button asChild size="sm">
+              <Link href="/">Về trang tìm quán</Link>
+            </Button>
+          }
+        />
+      </main>
     );
   }
   return <>{children}</>;

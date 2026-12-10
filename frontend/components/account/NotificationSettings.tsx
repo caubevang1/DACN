@@ -1,34 +1,55 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FormMessage } from "@/components/auth/FormField";
+import { Notice } from "@/components/common/Notice";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { ApiError, apiRequest } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { currentPushSubscription, subscriptionBody, subscriptionPath } from "@/lib/push";
+import type { User } from "@/lib/types/auth";
 import type { TelegramStatus } from "@/lib/types/booking";
-
-const btn =
-  "self-start rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50 bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900";
-const quiet = "self-start text-sm text-zinc-500 underline disabled:opacity-50";
 
 type Feedback = { tone: "error" | "success"; text: string } | null;
 
-/** Notification channels besides in-app and email: Web Push on this browser, Telegram. */
+/** Notification channels besides in-app and email, as settings rows: Web Push on this browser, Telegram. */
 export default function NotificationSettings() {
   return (
-    <section className="flex flex-col gap-6" aria-labelledby="channels-heading">
-      <div>
-        <h2 id="channels-heading" className="text-lg font-semibold">
-          Nhận thông báo
-        </h2>
-        <p className="text-sm text-zinc-500">
-          Thông báo luôn có trong mục chuông và email. Bật thêm thông báo đẩy hoặc Telegram để biết ngay khi có đơn đặt
-          phòng.
-        </p>
-      </div>
+    <>
       <PushSetting />
       <TelegramSetting />
-    </section>
+    </>
+  );
+}
+
+/** One settings row: title and current value on the left, the action on the right, a note under it. */
+export function SettingRow({
+  title,
+  value,
+  action,
+  children,
+  id,
+}: {
+  title: React.ReactNode;
+  value?: React.ReactNode;
+  action?: React.ReactNode;
+  children?: React.ReactNode;
+  id?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-3.5 border-b border-divider py-[22px]">
+      <div className="flex items-center justify-between gap-6">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <b id={id} className="flex flex-wrap items-center gap-2 font-semibold">
+            {title}
+          </b>
+          {value && <span className="text-sm text-text-secondary">{value}</span>}
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -110,37 +131,33 @@ function PushSetting() {
     }
   }
 
+  const note =
+    state === "loading"
+      ? "Đang kiểm tra…"
+      : state === "unsupported"
+        ? "Trình duyệt này chưa hỗ trợ. Trên iPhone, mở trang bằng Safari, chọn Chia sẻ → Thêm vào Màn hình chính rồi mở từ màn hình chính. Bạn cũng có thể dùng Telegram."
+        : state === "off-server"
+          ? "Máy chủ chưa bật thông báo đẩy."
+          : state === "denied"
+            ? "Bạn đã chặn thông báo của trang này. Mở cài đặt trang web của trình duyệt để cho phép lại."
+            : "Hiện ngay cả khi tab đang đóng.";
+
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
-      <h3 className="font-medium">Thông báo đẩy trên trình duyệt này</h3>
-      {state === "loading" && <p className="text-sm text-zinc-500">Đang kiểm tra…</p>}
-      {state === "unsupported" && (
-        <p className="text-sm text-zinc-500">
-          Trình duyệt này chưa hỗ trợ thông báo đẩy. Trên iPhone, hãy mở trang bằng Safari, chọn Chia sẻ → Thêm vào
-          Màn hình chính, rồi mở ứng dụng từ màn hình chính. Bạn cũng có thể dùng Telegram.
-        </p>
-      )}
-      {state === "off-server" && <p className="text-sm text-zinc-500">Máy chủ chưa bật thông báo đẩy.</p>}
-      {state === "denied" && (
-        <p className="text-sm text-zinc-500">
-          Bạn đã chặn thông báo của trang này. Mở cài đặt trang web của trình duyệt để cho phép lại.
-        </p>
-      )}
-      {state === "off" && (
-        <button type="button" disabled={busy} onClick={() => void enable()} className={btn}>
-          Bật thông báo đẩy
-        </button>
-      )}
-      {state === "on" && (
-        <>
-          <p className="text-sm text-emerald-700 dark:text-emerald-400">Đang bật.</p>
-          <button type="button" disabled={busy} onClick={() => void disable()} className={quiet}>
-            Tắt trên trình duyệt này
-          </button>
-        </>
-      )}
-      {feedback && <FormMessage tone={feedback.tone}>{feedback.text}</FormMessage>}
-    </div>
+    <SettingRow
+      id="push-label"
+      title="Thông báo trình duyệt"
+      value={state === "on" || state === "off" ? "Khi quán xác nhận, từ chối hoặc nhắc giờ đặt. " + note : note}
+      action={
+        <Switch
+          aria-labelledby="push-label"
+          checked={state === "on"}
+          disabled={busy || (state !== "on" && state !== "off")}
+          onCheckedChange={(on) => void (on ? enable() : disable())}
+        />
+      }
+    >
+      {feedback && <Notice tone={feedback.tone === "error" ? "danger" : "success"}>{feedback.text}</Notice>}
+    </SettingRow>
   );
 }
 
@@ -181,12 +198,15 @@ function TelegramSetting() {
         setWaitingUntil(null);
         if (s?.linked) {
           setFeedback({ tone: "success", text: "Đã liên kết Telegram." });
-          if (user) setUser({ ...user, telegramLinked: true });
+          // the account now carries the Telegram username
+          authRequest<User>("/me")
+            .then(setUser)
+            .catch(() => user && setUser({ ...user, telegramLinked: true }));
         }
       }
     }, 3000);
     return () => clearInterval(timer);
-  }, [waitingUntil, load, user, setUser]);
+  }, [waitingUntil, load, user, setUser, authRequest]);
 
   async function link() {
     setBusy(true);
@@ -209,41 +229,52 @@ function TelegramSetting() {
     try {
       await authRequest("/me/telegram", { method: "DELETE" });
       await load();
-      if (user) setUser({ ...user, telegramLinked: false });
+      if (user) setUser({ ...user, telegramLinked: false, telegramUsername: null });
     } finally {
       setBusy(false);
     }
   }
 
+  const linked = status?.configured && status.linked;
+  const value = !status
+    ? "Đang kiểm tra…"
+    : !status.configured
+      ? "Máy chủ chưa cấu hình bot Telegram."
+      : linked
+        ? user?.telegramUsername
+          ? `@${user.telegramUsername}`
+          : `Đã liên kết với bot @${status.botUsername}`
+        : waitingUntil != null
+          ? "Đang chờ bạn bấm Start trong Telegram…"
+          : `Mở bot @${status.botUsername} và bấm Start. Liên kết có hiệu lực 15 phút.`;
   return (
-    <div className="flex flex-col gap-2 rounded-xl border border-zinc-200 p-4 dark:border-zinc-800">
-      <h3 className="font-medium">Telegram</h3>
-      {!status && <p className="text-sm text-zinc-500">Đang kiểm tra…</p>}
-      {status && !status.configured && <p className="text-sm text-zinc-500">Máy chủ chưa cấu hình bot Telegram.</p>}
-      {status?.configured && status.linked && (
+    <SettingRow
+      title={
         <>
-          <p className="text-sm text-emerald-700 dark:text-emerald-400">
-            Đã liên kết với bot @{status.botUsername}.
-          </p>
-          <button type="button" disabled={busy} onClick={() => void unlink()} className={quiet}>
+          Telegram
+          {status?.configured && (
+            <StatusBadge
+              status={linked ? { label: "Đã liên kết", variant: "success", dot: true } : { label: "Chưa liên kết", variant: "neutral", dot: true }}
+            />
+          )}
+        </>
+      }
+      value={value}
+      action={
+        status?.configured &&
+        (linked ? (
+          <Button variant="link" loading={busy} onClick={() => void unlink()}>
             Hủy liên kết
-          </button>
-        </>
-      )}
-      {status?.configured && !status.linked && (
-        <>
-          <p className="text-sm text-zinc-500">
-            Bấm nút bên dưới, Telegram sẽ mở bot @{status.botUsername}; bấm <strong>Start</strong> trong Telegram để
-            hoàn tất. Liên kết có hiệu lực 15 phút.
-          </p>
-          <button type="button" disabled={busy} onClick={() => void link()} className={btn}>
-            Kết nối Telegram
-          </button>
-          {waitingUntil != null && <p className="text-sm text-zinc-500">Đang chờ bạn bấm Start trong Telegram…</p>}
-        </>
-      )}
-      {feedback && <FormMessage tone={feedback.tone}>{feedback.text}</FormMessage>}
-    </div>
+          </Button>
+        ) : (
+          <Button variant="outline" loading={busy} onClick={() => void link()}>
+            Liên kết Telegram
+          </Button>
+        ))
+      }
+    >
+      {feedback && <Notice tone={feedback.tone === "error" ? "danger" : "success"}>{feedback.text}</Notice>}
+    </SettingRow>
   );
 }
 

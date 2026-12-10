@@ -124,7 +124,8 @@ public class JobQueue {
     }
 
     public void complete(long id) {
-        jdbc.sql("UPDATE jobs SET status = 'DONE', locked_until = NULL, last_error = NULL WHERE id = ?")
+        jdbc.sql("UPDATE jobs SET status = 'DONE', locked_until = NULL, last_error = NULL, finished_at = ? WHERE id = ?")
+                .param(now())
                 .param(id)
                 .update();
     }

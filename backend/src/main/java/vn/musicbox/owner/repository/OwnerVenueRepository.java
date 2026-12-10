@@ -1,6 +1,5 @@
 package vn.musicbox.owner.repository;
 
-import java.time.LocalTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 
@@ -8,9 +7,11 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 import vn.musicbox.owner.dto.OwnerDtos.AwaitingRow;
-import vn.musicbox.owner.dto.OwnerDtos.HourView;
+import vn.musicbox.owner.dto.OwnerDtos.OwnedVenue;
 import vn.musicbox.owner.dto.OwnerDtos.RoomTypeView;
 import vn.musicbox.owner.dto.OwnerDtos.RoomView;
+import vn.musicbox.venue.dto.VenueDtos.AvatarView;
+import vn.musicbox.venue.repository.VenueAvatarRepository;
 
 /** Opening hours, room types and rooms edited from the owner portal. */
 @Repository
@@ -22,15 +23,54 @@ public class OwnerVenueRepository {
         this.jdbc = jdbc;
     }
 
-    public record VenueHead(long id, String slug, String name, String status, int dataVersion) {
+    /** Venues of one owner with today's booking counts; {@code dayStart}/{@code dayEnd}: today in local time. */
+    public List<OwnedVenue> venuesOf(long userId, OffsetDateTime dayStart, OffsetDateTime dayEnd, OffsetDateTime now) {
+        return jdbc.sql("""
+                SELECT v.id, v.name, v.slug, v.status, coalesce(v.address_norm, v.address_raw) AS address,
+                       (SELECT count(*) FROM proposals p
+                        WHERE p.venue_id = v.id AND p.status = 'AWAITING_OWNER') AS awaiting,
+                       (SELECT count(*) FROM bookings b JOIN rooms r ON r.id = b.room_id
+                        WHERE r.venue_id = v.id AND b.kind <> 'BLOCK'
+                          AND lower(b.period) >= :dayStart AND lower(b.period) < :dayEnd
+                          AND (b.status IN ('CONFIRMED', 'COMPLETED')
+                               OR (b.status = 'PENDING' AND b.expires_at > :now))) AS today_bookings,
+                       (SELECT count(*) FROM bookings b JOIN rooms r ON r.id = b.room_id
+                        WHERE r.venue_id = v.id AND b.status = 'PENDING' AND b.expires_at > :now) AS pending_bookings,
+                       (SELECT count(*) FROM rooms r WHERE r.venue_id = v.id AND r.active) AS active_rooms,
+                       (SELECT count(*) FROM rooms r WHERE r.venue_id = v.id) AS total_rooms,
+                       %s AS avatar_key
+                FROM venues v
+                LEFT JOIN venue_pages vp ON vp.venue_id = v.id
+                WHERE v.owner_id = :userId AND v.status <> 'MERGED'
+                ORDER BY v.name
+                """.formatted(VenueAvatarRepository.SHOWN_KEY))
+                .param("userId", userId)
+                .param("dayStart", dayStart)
+                .param("dayEnd", dayEnd)
+                .param("now", now)
+                .query((rs, i) -> new OwnedVenue(rs.getLong("id"), rs.getString("name"), rs.getString("slug"),
+                        rs.getString("status"), rs.getString("address"), rs.getLong("awaiting"),
+                        rs.getLong("today_bookings"), rs.getLong("pending_bookings"), rs.getLong("active_rooms"),
+                        rs.getLong("total_rooms"), AvatarView.urlOf(rs.getLong("id"), rs.getString("avatar_key"))))
+                .list();
+    }
+
+    public record VenueHead(long id, String slug, String name, String status, int dataVersion,
+            boolean onlineBooking) {
     }
 
     public java.util.Optional<VenueHead> head(long venueId) {
-        return jdbc.sql("SELECT id, slug, name, status, data_version FROM venues WHERE id = ?")
+        return jdbc.sql("""
+                SELECT id, slug, name, status, data_version, accepts_online_booking FROM venues WHERE id = ?
+                """)
                 .param(venueId)
                 .query((rs, i) -> new VenueHead(rs.getLong("id"), rs.getString("slug"), rs.getString("name"),
-                        rs.getString("status"), rs.getInt("data_version")))
+                        rs.getString("status"), rs.getInt("data_version"), rs.getBoolean("accepts_online_booking")))
                 .optional();
+    }
+
+    public void setOnlineBooking(long venueId, boolean on) {
+        jdbc.sql("UPDATE venues SET accepts_online_booking = ? WHERE id = ?").params(on, venueId).update();
     }
 
     /** Bumps {@code data_version} only if it still matches (also locks the row); false = someone saved first. */
@@ -40,24 +80,6 @@ public class OwnerVenueRepository {
                 WHERE id = ? AND data_version = ? AND status <> 'MERGED'
                 """)
                 .params(venueId, expected).update() == 1;
-    }
-
-    public List<HourView> hours(long venueId) {
-        return jdbc.sql("""
-                SELECT weekday, to_char(open_time, 'HH24:MI') AS open, to_char(close_time, 'HH24:MI') AS close
-                FROM opening_hours WHERE venue_id = ? ORDER BY weekday, open_time
-                """)
-                .param(venueId)
-                .query((rs, i) -> new HourView(rs.getInt("weekday"), rs.getString("open"), rs.getString("close")))
-                .list();
-    }
-
-    public void replaceHours(long venueId, List<HourView> hours) {
-        jdbc.sql("DELETE FROM opening_hours WHERE venue_id = ?").param(venueId).update();
-        for (HourView h : hours) {
-            jdbc.sql("INSERT INTO opening_hours (venue_id, weekday, open_time, close_time) VALUES (?, ?, ?, ?)")
-                    .params(venueId, h.weekday(), LocalTime.parse(h.open()), LocalTime.parse(h.close())).update();
-        }
     }
 
     public List<RoomTypeView> roomTypes(long venueId) {
@@ -134,6 +156,7 @@ public class OwnerVenueRepository {
                            WHEN 'PRICE_LIST' THEN 'Bảng giá: ' || jsonb_array_length(coalesce(p.content -> 'rules', '[]'::jsonb))
                                                   || ' dòng giá'
                            WHEN 'EVENT' THEN 'Sự kiện: ' || (p.content ->> 'title')
+                           WHEN 'OPENING_HOURS' THEN 'Giờ mở cửa mới'
                        END AS summary
                 FROM proposals p
                 WHERE p.venue_id = ? AND p.status = 'AWAITING_OWNER'

@@ -1,28 +1,44 @@
 "use client";
 
+import { Inbox, RefreshCw, Send } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { FormMessage, SubmitButton } from "@/components/auth/FormField";
+import { toast } from "sonner";
+import { AdminPage } from "@/components/admin/AdminPage";
 import VenuePicker from "@/components/admin/VenuePicker";
+import { DatePicker } from "@/components/common/DatePicker";
+import { Field, FormField } from "@/components/common/Field";
+import { FileDrop } from "@/components/common/FileDrop";
+import { EmptyState } from "@/components/common/EmptyState";
+import { SkeletonRows } from "@/components/common/Loading";
+import { Notice } from "@/components/common/Notice";
+import { StatusBadge } from "@/components/common/StatusBadge";
+import { Button } from "@/components/ui/button";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import type { AdminVenueRow } from "@/lib/types/admin";
-import { formatDate, formatDateTime, JOB_STATUS_LABEL, SOURCE_RESULT_LABEL, type SourceRow } from "@/lib/types/pipeline";
+import { CHANNEL_LABEL, formatDate, SOURCE_RESULT_LABEL, type SourceRow } from "@/lib/types/pipeline";
+import { jobStatus } from "@/lib/ui/status";
+import { cn } from "@/lib/utils";
 
 type Mode = "IMAGE" | "POST";
-
-const inputClass = "rounded-lg border border-zinc-300 bg-transparent px-3 py-2 text-sm dark:border-zinc-700";
 
 /** Submits sources to the pipeline and tracks processing. */
 export default function SourceIntake() {
   const { authRequest } = useAuth();
   const [venue, setVenue] = useState<AdminVenueRow | null>(null);
   const [mode, setMode] = useState<Mode>("IMAGE");
+  const [text, setText] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [postedOn, setPostedOn] = useState("");
+  const [url, setUrl] = useState("");
   const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [sources, setSources] = useState<SourceRow[] | null>(null);
   const [reload, setReload] = useState(0);
-  const [formKey, setFormKey] = useState(0);
 
   const working = sources?.some((s) => s.jobStatus === "PENDING" || s.jobStatus === "RUNNING") ?? false;
 
@@ -31,7 +47,7 @@ export default function SourceIntake() {
     const load = () =>
       authRequest<{ items: SourceRow[] }>("/admin/sources?limit=30")
         .then((page) => !cancelled && setSources(page.items))
-        .catch(() => {});
+        .catch(() => !cancelled && setSources((s) => s ?? []));
     void load();
     // poll while jobs are running so new proposals appear within seconds
     const timer = working ? setInterval(load, 3000) : undefined;
@@ -43,166 +59,172 @@ export default function SourceIntake() {
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!venue) {
-      setMessage({ tone: "error", text: "Chọn quán trước" });
-      return;
-    }
-    const form = new FormData(e.currentTarget);
+    if (!venue) return setError("Chọn quán trước");
+    if (mode === "IMAGE" && !file) return setError("Chọn ảnh bảng giá");
+    if (mode === "POST" && !text.trim()) return setError("Dán nội dung bài đăng");
+    const form = new FormData();
     form.set("venueId", String(venue.id));
-    for (const key of ["url", "postedOn", "text"]) {
-      if (String(form.get(key) ?? "").trim() === "") form.delete(key);
-    }
-    const file = form.get("file");
-    if (file instanceof File && file.size === 0) form.delete("file");
-    if (mode === "IMAGE" && !form.has("file")) {
-      setMessage({ tone: "error", text: "Chọn ảnh bảng giá" });
-      return;
-    }
+    if (mode === "POST") form.set("text", text.trim());
+    if (file) form.set("file", file);
+    if (postedOn) form.set("postedOn", postedOn);
+    if (url.trim()) form.set("url", url.trim());
     setPending(true);
-    setMessage(null);
+    setError(null);
     try {
-      await authRequest(mode === "IMAGE" ? "/admin/sources/image" : "/admin/sources/post", {
-        method: "POST",
-        body: form,
-      });
-      setMessage({ tone: "success", text: "Đã đưa vào hàng đợi. Đề xuất sẽ xuất hiện sau vài giây." });
-      setFormKey((k) => k + 1);
+      await authRequest(mode === "IMAGE" ? "/admin/sources/image" : "/admin/sources/post", { method: "POST", body: form });
+      toast.success("Đã đưa vào hàng đợi", { description: "Đề xuất sẽ xuất hiện sau vài giây." });
+      setText("");
+      setFile(null);
+      setUrl("");
+      setPostedOn("");
       setReload((r) => r + 1);
     } catch (err) {
-      setMessage({ tone: "error", text: err instanceof ApiError ? err.message : "Gửi thất bại, vui lòng thử lại" });
+      setError(err instanceof ApiError ? err.message : "Gửi thất bại, vui lòng thử lại");
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <div className="flex flex-col gap-8">
-      <section className="grid gap-6 rounded-xl border border-zinc-200 p-5 lg:grid-cols-[1fr_1fr] dark:border-zinc-800">
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">Quán</span>
-            <VenuePicker value={venue} onChange={setVenue} disabled={pending} />
+    <AdminPage title="Nguồn" description="Gửi ảnh bảng giá hoặc bài đăng để hệ thống đọc và tạo đề xuất.">
+      <div className="flex flex-wrap items-start gap-5">
+        <form onSubmit={handleSubmit} className="w-full rounded-lg border bg-card lg:w-[400px] lg:flex-none" noValidate>
+          <h2 className="border-b px-5 py-4 text-base font-semibold">Thêm nguồn</h2>
+          <div className="flex flex-col gap-4 p-5">
+            {error && <Notice tone="danger">{error}</Notice>}
+            <Field label="Quán" htmlFor="source-venue">
+              <VenuePicker id="source-venue" value={venue} onChange={setVenue} disabled={pending} />
+            </Field>
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-medium">Loại nguồn</span>
+              <Tabs value={mode} onValueChange={(v) => setMode(v as Mode)}>
+                <TabsList className="w-full">
+                  <TabsTrigger value="IMAGE" className="flex-1">
+                    Ảnh bảng giá
+                  </TabsTrigger>
+                  <TabsTrigger value="POST" className="flex-1">
+                    Bài đăng
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+              <p className="text-xs text-muted-foreground">
+                {mode === "IMAGE"
+                  ? "Gemini đọc bảng giá, so với bảng hiện tại rồi tạo đề xuất chờ duyệt."
+                  : "Gemini phân loại bài: đổi giá, sự kiện hay không liên quan."}
+              </p>
+            </div>
+            {mode === "POST" && (
+              <Field label="Nội dung bài đăng" htmlFor="source-text">
+                <Textarea id="source-text" rows={5} maxLength={20000} value={text} onChange={(e) => setText(e.target.value)} disabled={pending} />
+              </Field>
+            )}
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[13px] font-medium">{mode === "IMAGE" ? "Ảnh bảng giá" : "Ảnh kèm bài (không bắt buộc)"}</span>
+              <FileDrop file={file} onChange={setFile} disabled={pending} label="chọn tệp" hint="JPG, PNG, WebP · tối đa 10 MB" />
+            </div>
+            <div className="grid grid-cols-[1fr_1.4fr] gap-3">
+              <Field label="Ngày đăng" htmlFor="source-posted">
+                <DatePicker id="source-posted" value={postedOn} onChange={setPostedOn} format={formatDate} disabled={pending} />
+              </Field>
+              <FormField
+                label="Đường dẫn gốc"
+                name="source-url"
+                type="url"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://…"
+                disabled={pending}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Ngày đăng dùng làm ngày xác nhận bảng giá. Bài trên fanpage chính thức của quán (đường dẫn khớp fanpage đã khai báo) được ưu tiên hơn dữ
+              liệu chủ quán nếu mới hơn.
+            </p>
           </div>
-          <div role="tablist" aria-label="Loại nguồn" className="flex gap-2 text-sm">
-            {(
-              [
-                ["IMAGE", "Ảnh bảng giá"],
-                ["POST", "Bài đăng"],
-              ] as const
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                type="button"
-                role="tab"
-                aria-selected={mode === m}
-                onClick={() => setMode(m)}
-                className={`rounded-full px-3 py-1 ${mode === m ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900" : "border border-zinc-300 dark:border-zinc-700"}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="text-sm text-zinc-500">
-            {mode === "IMAGE"
-              ? "Ảnh JPG, PNG hoặc WebP tối đa 10 MB. Gemini đọc bảng giá, so với bảng hiện tại rồi tạo đề xuất chờ duyệt."
-              : "Dán nội dung bài trên fanpage (có thể kèm ảnh). Gemini phân loại: đổi giá, sự kiện hay không liên quan."}
-          </p>
-        </div>
-
-        <form key={formKey} onSubmit={handleSubmit} className="flex flex-col gap-3" noValidate>
-          {message && <FormMessage tone={message.tone}>{message.text}</FormMessage>}
-          {mode === "POST" && (
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">Nội dung bài đăng</span>
-              <textarea name="text" rows={6} maxLength={20000} className={inputClass} disabled={pending} />
-            </label>
-          )}
-          <label className="flex flex-col gap-1.5 text-sm">
-            <span className="font-medium">{mode === "IMAGE" ? "Ảnh bảng giá" : "Ảnh kèm bài (không bắt buộc)"}</span>
-            <input name="file" type="file" accept="image/jpeg,image/png,image/webp" disabled={pending} className="text-sm" />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">Ngày đăng</span>
-              <input name="postedOn" type="date" className={inputClass} disabled={pending} />
-            </label>
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">Đường dẫn gốc</span>
-              <input name="url" type="url" placeholder="https://facebook.com/…" className={inputClass} disabled={pending} />
-            </label>
-          </div>
-          <p className="text-xs text-zinc-500">
-            Ngày đăng dùng làm ngày xác nhận bảng giá. Bài trên fanpage chính thức của quán (đường dẫn khớp fanpage đã khai báo) được ưu tiên hơn dữ liệu chủ quán nếu mới hơn.
-          </p>
-          <div>
-            <SubmitButton pending={pending}>Gửi xử lý</SubmitButton>
+          <div className="flex justify-end rounded-b-lg border-t bg-background px-5 py-3">
+            <Button type="submit" loading={pending}>
+              <Send aria-hidden />
+              Gửi xử lý
+            </Button>
           </div>
         </form>
-      </section>
 
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Nguồn gần đây</h2>
-          <button type="button" onClick={() => setReload((r) => r + 1)} className="text-sm underline">
-            Tải lại
-          </button>
-        </div>
-        <div className="overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">
-          <table className="w-full text-sm">
-            <thead className="bg-zinc-50 text-left text-zinc-500 dark:bg-zinc-900">
-              <tr>
-                <th className="px-3 py-2 font-medium">Nguồn</th>
-                <th className="px-3 py-2 font-medium">Quán</th>
-                <th className="px-3 py-2 font-medium">Xử lý</th>
-                <th className="px-3 py-2 font-medium">Kết quả</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sources?.map((s) => (
-                <tr key={s.id} className="border-t border-zinc-100 align-top dark:border-zinc-800">
-                  <td className="px-3 py-2">
-                    <div className="font-medium">
-                      #{s.id} {s.kind === "IMAGE" ? "Ảnh bảng giá" : "Bài đăng"}
-                    </div>
-                    {s.preview && <div className="line-clamp-2 max-w-sm text-xs text-zinc-500">{s.preview}</div>}
-                    <div className="text-xs text-zinc-500">
-                      Gửi {formatDateTime(s.collectedAt)}
-                      {s.postedAt && ` · đăng ${formatDate(s.postedAt)}`}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2">{s.venueName ?? "—"}</td>
-                  <td className="px-3 py-2">
-                    {s.jobStatus ? (
-                      <span className={s.jobStatus === "FAILED" ? "font-medium text-red-600" : ""}>
-                        {JOB_STATUS_LABEL[s.jobStatus]}
-                        {s.jobStatus === "PENDING" && (s.jobAttempts ?? 0) > 0 && ` (thử lại lần ${s.jobAttempts})`}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                    {s.jobError && <div className="max-w-xs text-xs text-red-600">{s.jobError}</div>}
-                  </td>
-                  <td className="px-3 py-2">
-                    {s.result ? SOURCE_RESULT_LABEL[s.result] : "—"}
-                    {s.firstPendingProposalId && (
-                      <Link href={`/admin/proposals/${s.firstPendingProposalId}`} className="ml-2 font-medium underline">
-                        Duyệt ({s.pendingProposals})
-                      </Link>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {sources && sources.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="px-3 py-6 text-center text-zinc-500">
-                    Chưa có nguồn nào.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+        <section className="min-w-0 flex-[1_1_520px] overflow-hidden rounded-lg border bg-card" aria-labelledby="recent-sources">
+          <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
+            <h2 id="recent-sources" className="text-base font-semibold">
+              Nguồn gần đây
+            </h2>
+            <Button variant="ghost" size="sm" onClick={() => setReload((r) => r + 1)}>
+              <RefreshCw className={cn(working && "animate-spin")} aria-hidden />
+              Làm mới
+            </Button>
+          </div>
+          {sources === null ? (
+            <div className="p-5">
+              <SkeletonRows rows={4} />
+            </div>
+          ) : sources.length === 0 ? (
+            <EmptyState icon={Inbox} title="Chưa có nguồn nào." />
+          ) : (
+            <div className="overflow-x-auto">
+              <Table className="min-w-[620px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="w-[46%]">Nguồn</TableHead>
+                    <TableHead className="w-[22%]">Xử lý</TableHead>
+                    <TableHead className="w-[32%]">Kết quả</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {sources.map((s) => (
+                    <TableRow key={s.id} className="align-top">
+                      <TableCell>
+                        <div className="flex flex-col gap-0.5">
+                          <span className="font-medium">
+                            {s.kind === "IMAGE" ? "Ảnh bảng giá" : "Bài đăng"}
+                            {s.venueName && ` · ${s.venueName}`}
+                          </span>
+                          {s.preview && <span className="line-clamp-2 max-w-md text-xs text-zinc-600">{s.preview}</span>}
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            #{s.id} · {formatDate(s.postedAt ?? s.collectedAt)} · {CHANNEL_LABEL[s.channel] ?? s.channel}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {s.jobStatus ? (
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={jobStatus(s.jobStatus, s.jobAttempts ?? 0)} />
+                            {s.jobStatus === "PENDING" && (s.jobAttempts ?? 0) > 0 && (
+                              <span className="text-xs text-muted-foreground">thử lại lần {s.jobAttempts}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        {s.jobError ? (
+                          <span className="line-clamp-3 text-xs text-destructive-foreground">{s.jobError}</span>
+                        ) : s.firstPendingProposalId ? (
+                          <Link href={`/admin/proposals/${s.firstPendingProposalId}`} className="font-medium text-primary hover:underline">
+                            {s.pendingProposals} đề xuất chờ duyệt
+                          </Link>
+                        ) : s.result ? (
+                          <span className="text-muted-foreground">
+                            {s.result === "CHANGED" && s.proposals > 0 ? `${s.proposals} đề xuất đã xử lý` : SOURCE_RESULT_LABEL[s.result]}
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </section>
+      </div>
+    </AdminPage>
   );
 }

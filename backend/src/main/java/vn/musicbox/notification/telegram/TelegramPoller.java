@@ -71,7 +71,7 @@ public class TelegramPoller implements SmartLifecycle {
                 for (Update u : updates) {
                     offset = Math.max(offset, u.updateId() + 1);
                     if (u.chatId() != 0) {
-                        linker.handle(u.chatId(), u.text()).ifPresent(reply -> reply(u.chatId(), reply));
+                        linker.handle(u.chatId(), u.username(), u.text()).ifPresent(reply -> reply(u.chatId(), reply));
                     }
                 }
             } catch (RuntimeException e) {

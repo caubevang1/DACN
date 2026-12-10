@@ -56,17 +56,17 @@ public class SpringAiLlmGateway implements LlmGateway {
                 "venue", describe(venue),
                 "roomTypes", roomTypes(venue),
                 "postedAt", venue.postedAt() == null ? "không rõ" : venue.postedAt().format(DATE)));
-        return call(text, image, PriceListResult.class);
+        return call(text, List.of(image), PriceListResult.class);
     }
 
     @Override
-    public PostResult readPost(String post, ImageInput image, VenueContext venue) {
+    public PostResult readPost(String post, List<ImageInput> images, VenueContext venue) {
         String text = Prompts.render(Prompts.READ_POST, Map.of(
                 "venue", describe(venue),
                 "roomTypes", roomTypes(venue),
                 "postedAt", venue.postedAt() == null ? "không rõ" : venue.postedAt().format(DATE),
                 "post", post == null ? "" : post));
-        return call(text, image, PostResult.class);
+        return call(text, images, PostResult.class);
     }
 
     @Override
@@ -76,7 +76,7 @@ public class SpringAiLlmGateway implements LlmGateway {
                 "b", brief(b),
                 "distance", distanceMeters < 0 ? "không rõ (một trong hai quán chưa có tọa độ)"
                         : Math.round(distanceMeters) + " m"));
-        return call(text, null, DuplicateVerdict.class);
+        return call(text, List.of(), DuplicateVerdict.class);
     }
 
     @Override
@@ -85,7 +85,7 @@ public class SpringAiLlmGateway implements LlmGateway {
                 "venue", venueName,
                 "address", rawAddress,
                 "ward", StringUtils.hasText(ward) ? ward : "không rõ"));
-        return call(text, null, AddressResult.class);
+        return call(text, List.of(), AddressResult.class);
     }
 
     @Override
@@ -95,10 +95,10 @@ public class SpringAiLlmGateway implements LlmGateway {
                 "today", now.toLocalDate().toString(),
                 "wards", String.join("; ", wards),
                 "sentence", sentence));
-        return call(text, null, SearchIntentResult.class);
+        return call(text, List.of(), SearchIntentResult.class);
     }
 
-    private <T> T call(String text, ImageInput image, Class<T> type) {
+    private <T> T call(String text, List<ImageInput> images, Class<T> type) {
         provider.missingConfig().ifPresent(missing -> {
             throw JobFailedException.permanent(missing);
         });
@@ -108,7 +108,7 @@ public class SpringAiLlmGateway implements LlmGateway {
         }
         BeanOutputConverter<T> converter = new BeanOutputConverter<>(type);
         List<Media> media = new ArrayList<>();
-        if (image != null) {
+        for (ImageInput image : images) {
             media.add(Media.builder().mimeType(MimeType.valueOf(image.mimeType())).data(image.bytes()).build());
         }
         UserMessage message = UserMessage.builder().text(text + "\n\n" + converter.getFormat()).media(media).build();

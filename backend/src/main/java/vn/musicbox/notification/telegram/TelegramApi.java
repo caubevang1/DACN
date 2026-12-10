@@ -6,7 +6,7 @@ import java.util.List;
 public interface TelegramApi {
 
     /** A text message sent to the bot. */
-    record Update(long updateId, long chatId, String text) {
+    record Update(long updateId, long chatId, String username, String text) {
     }
 
     /** Whether TELEGRAM_BOT_TOKEN is set. */

@@ -4,10 +4,12 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import vn.musicbox.identity.dto.AuthDtos;
 
 public final class BookingDtos {
@@ -16,7 +18,7 @@ public final class BookingDtos {
     }
 
     /** One hour of one room; {@code halves}: state of :00-:30 and :30-:00. */
-    public record CellView(String status, List<String> halves, Integer pricePerHour) {
+    public record CellView(String status, List<String> halves, List<Integer> prices) {
     }
 
     public record RoomRowView(long id, String name, long roomTypeId, String roomType, int minCapacity, int maxCapacity,
@@ -36,25 +38,49 @@ public final class BookingDtos {
     public record PriceLine(String from, String to, int pricePerHour, int amount) {
     }
 
-    public record QuoteView(int total, List<PriceLine> lines) {
-    }
-
-    /** {@code contactPhone} and {@code customerName}: only to the customer themselves and the venue owner. */
-    public record BookingView(long id, long venueId, String venueSlug, String venueName, long roomId, String roomName,
+    /**
+     * {@code contactPhone} and {@code customerName}: only to the customer themselves and the venue owner.
+     * {@code venuePhone} / {@code venueAddress} are the venue's public details. {@code requestId}: shared by the
+     * rooms booked together, null for a booking of its own.
+     */
+    public record BookingView(long id, long venueId, String venueSlug, String venueName, String venuePhone,
+            String venueAddress, long roomId, String roomName,
             String roomType, String kind, OffsetDateTime start, OffsetDateTime end, String status,
             String cancelReason, OffsetDateTime expiresAt, Integer priceTotal, List<PriceLine> priceDetail,
-            String customerName, String contactPhone, OffsetDateTime createdAt) {
+            String customerName, String contactPhone, OffsetDateTime createdAt, String requestId,
+            /** group size the customer gave, null for walk-ins and older bookings */
+            Integer partySize,
+            /** the customer's reason when they cancelled, may be null */
+            String cancelNote,
+            String venueAvatarUrl,
+            /** when the owner marked the customer as arrived */
+            OffsetDateTime checkedInAt) {
     }
 
     public record ScheduleView(AvailabilityView grid, List<BookingView> bookings) {
     }
 
+    /** Customer request: one or more rooms of one venue on one business day, each with its own time. */
     public record BookingForm(
+            @NotNull(message = "Vui lòng chọn phòng")
+            @Size(min = 1, max = MAX_ROOMS, message = "Mỗi lần đặt từ 1 đến " + MAX_ROOMS + " phòng")
+            List<@Valid @NotNull BookingItem> items,
+            @Pattern(regexp = AuthDtos.PHONE_REGEX, message = "Số điện thoại không hợp lệ") String contactPhone,
+            @Min(value = 1, message = "Số người tối thiểu là 1") @Max(value = 50, message = "Số người tối đa là 50")
+            Integer partySize) {
+    }
+
+    public static final int MAX_ROOMS = 5;
+
+    /** Customer cancelling; the reason is optional and goes to the venue. */
+    public record CancelForm(@Size(max = 200, message = "Lý do tối đa 200 ký tự") String reason) {
+    }
+
+    public record BookingItem(
             @NotNull(message = "Vui lòng chọn phòng") Long roomId,
             @NotNull(message = "Vui lòng chọn giờ bắt đầu") OffsetDateTime start,
             @NotNull(message = "Vui lòng chọn thời lượng") @Min(value = 30, message = "Tối thiểu 30 phút")
-            @Max(value = 720, message = "Tối đa 12 giờ") Integer minutes,
-            @Pattern(regexp = AuthDtos.PHONE_REGEX, message = "Số điện thoại không hợp lệ") String contactPhone) {
+            @Max(value = 720, message = "Tối đa 12 giờ") Integer minutes) {
     }
 
     /** Owner entry: WALK_IN (a customer at the counter) or BLOCK (slot closed). */

@@ -38,8 +38,9 @@ public final class ProposalDtos {
      * or is {@code {"events": [...]}} (EVENT) / {@code {"keep": ..., "merge": ...}} (MERGE).
      * {@code guard}: why the 30-day rule would reject it; {@code stale}: venue changed since the proposal was made.
      */
+    /** {@code jobId}: the worker job that produced the proposal (null for proposals made by hand). */
     public record ProposalDetail(long id, String type, String status, Double confidence, String model,
-            String promptVersion, Integer baseVersion, OffsetDateTime createdAt, String reviewNote,
+            String promptVersion, Long jobId, Integer baseVersion, OffsetDateTime createdAt, String reviewNote,
             String reviewerEmail, OffsetDateTime reviewedAt, VenueBrief venue, SourceBrief source, JsonNode content,
             JsonNode current, List<String> problems, String guard, boolean stale) {
     }

@@ -10,10 +10,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import org.postgresql.util.PGInterval;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import vn.musicbox.venue.dto.VenueDtos.ChainRef;
+import vn.musicbox.venue.dto.VenueDtos.AvatarView;
+import vn.musicbox.venue.dto.VenueDtos.ChainInfo;
 import vn.musicbox.venue.dto.VenueDtos.EventView;
 import vn.musicbox.venue.dto.VenueDtos.OpeningHour;
 import vn.musicbox.venue.dto.VenueDtos.RoomTypeView;
@@ -30,8 +32,8 @@ public class VenueDetailRepository {
     }
 
     public record VenueRow(long id, String slug, String name, String status, String address, String ward,
-            Double lat, Double lng, String phone, int minBookingMinutes, ChainRef chain, String fanpageUrl,
-            String mergedIntoSlug, boolean openNow, boolean hasOwner) {
+            Double lat, Double lng, String phone, int minBookingMinutes, ChainInfo chain, String fanpageUrl,
+            String mergedIntoSlug, boolean openNow, boolean hasOwner, boolean onlineBooking, String avatarUrl) {
     }
 
     public record PriceListRow(long id, String origin, LocalDate effectiveFrom, LocalDate confirmedAt,
@@ -48,7 +50,11 @@ public class VenueDetailRepository {
                        ST_Y(v.location::geometry) AS lat, ST_X(v.location::geometry) AS lng,
                        v.phone, v.min_booking_minutes, c.slug AS chain_slug, c.name AS chain_name,
                        vp.page_url, m.slug AS merged_slug, venue_open_at(v.id, :now) AS open_now,
-                       v.owner_id IS NOT NULL AS has_owner
+                       v.owner_id IS NOT NULL AS has_owner,
+                       v.owner_id IS NOT NULL AND v.accepts_online_booking AS online_booking,
+                       coalesce(v.avatar_key, vp.avatar_key) AS avatar_key,
+                       (SELECT count(*) FROM venues cv
+                        WHERE cv.chain_id = v.chain_id AND cv.status = 'ACTIVE') AS chain_venues
                 FROM venues v
                 LEFT JOIN chains c ON c.id = v.chain_id
                 LEFT JOIN venue_pages vp ON vp.venue_id = v.id
@@ -63,9 +69,11 @@ public class VenueDetailRepository {
                             rs.getString("status"), rs.getString("address"), rs.getString("ward"),
                             (Double) rs.getObject("lat"), (Double) rs.getObject("lng"), rs.getString("phone"),
                             rs.getInt("min_booking_minutes"),
-                            chainSlug == null ? null : new ChainRef(chainSlug, rs.getString("chain_name")),
+                            chainSlug == null ? null
+                                    : new ChainInfo(chainSlug, rs.getString("chain_name"), rs.getLong("chain_venues")),
                             rs.getString("page_url"), rs.getString("merged_slug"), rs.getBoolean("open_now"),
-                            rs.getBoolean("has_owner"));
+                            rs.getBoolean("has_owner"), rs.getBoolean("online_booking"),
+                            AvatarView.urlOf(rs.getLong("id"), rs.getString("avatar_key")));
                 })
                 .optional();
     }
@@ -83,12 +91,14 @@ public class VenueDetailRepository {
 
     public List<RoomTypeView> roomTypes(long venueId) {
         return jdbc.sql("""
-                SELECT id, name, min_capacity, max_capacity FROM room_types
-                WHERE venue_id = ? ORDER BY max_capacity, name
+                SELECT rt.id, rt.name, rt.min_capacity, rt.max_capacity,
+                       (SELECT count(*) FROM rooms r WHERE r.room_type_id = rt.id AND r.active) AS rooms
+                FROM room_types rt
+                WHERE rt.venue_id = ? ORDER BY rt.max_capacity, rt.name
                 """)
                 .param(venueId)
                 .query((rs, i) -> new RoomTypeView(rs.getLong("id"), rs.getString("name"),
-                        rs.getInt("min_capacity"), rs.getInt("max_capacity")))
+                        rs.getInt("min_capacity"), rs.getInt("max_capacity"), rs.getInt("rooms")))
                 .list();
     }
 
@@ -142,14 +152,40 @@ public class VenueDetailRepository {
                 .list();
     }
 
-    public record ChainRow(long id, String slug, String name) {
+    public record ChainRow(long id, String slug, String name, long closedVenues, String fanpageUrl,
+            String latestClose) {
     }
 
     public Optional<ChainRow> chainBySlug(String slug) {
-        return jdbc.sql("SELECT id, slug, name FROM chains WHERE slug = ?")
+        return jdbc.sql("""
+                SELECT c.id, c.slug, c.name,
+                       (SELECT count(*) FROM venues v WHERE v.chain_id = c.id AND v.status = 'CLOSED') AS closed,
+                       (SELECT vp.page_url FROM venue_pages vp JOIN venues v ON v.id = vp.venue_id
+                        WHERE v.chain_id = c.id AND v.status = 'ACTIVE'
+                        GROUP BY vp.page_url HAVING count(*) >= 2
+                        ORDER BY count(*) DESC, vp.page_url LIMIT 1) AS fanpage_url,
+                       (SELECT bool_or(h.open_time = h.close_time) FROM opening_hours h JOIN venues v ON v.id = h.venue_id
+                        WHERE v.chain_id = c.id AND v.status = 'ACTIVE') AS any_24h,
+                       (SELECT max(h.close_time - time '00:00'
+                                   + CASE WHEN h.overnight THEN interval '24 hours' ELSE interval '0' END)
+                        FROM opening_hours h JOIN venues v ON v.id = h.venue_id
+                        WHERE v.chain_id = c.id AND v.status = 'ACTIVE' AND h.open_time <> h.close_time) AS latest
+                FROM chains c WHERE c.slug = ?
+                """)
                 .param(slug)
-                .query((rs, i) -> new ChainRow(rs.getLong("id"), rs.getString("slug"), rs.getString("name")))
+                .query((rs, i) -> new ChainRow(rs.getLong("id"), rs.getString("slug"), rs.getString("name"),
+                        rs.getLong("closed"), rs.getString("fanpage_url"),
+                        rs.getBoolean("any_24h") ? "24/24" : clock(rs.getObject("latest", PGInterval.class))))
                 .optional();
+    }
+
+    /** "27:00" past midnight is shown as 03:00. */
+    private static String clock(PGInterval since) {
+        if (since == null) {
+            return null;
+        }
+        int minutes = (since.getDays() * 24 + since.getHours()) * 60 + since.getMinutes();
+        return "%02d:%02d".formatted(minutes / 60 % 24, minutes % 60);
     }
 
     private static List<Integer> days(Array array) throws SQLException {

@@ -86,7 +86,6 @@ class PriceDiffTests {
         Map<String, Decision> drop = new LinkedHashMap<>();
         lines.forEach(l -> drop.put(l.key(), new Decision(l.key(), Action.DROP, null, null, null)));
         PriceDraft result = PriceDiff.apply(current, proposed, drop);
-        assertThat(PriceDiff.anyAccepted(drop)).isFalse();
         assertThat(result.rules()).containsExactlyInAnyOrderElementsOf(current.rules());
 
         Map<String, Decision> missing = new LinkedHashMap<>(drop);

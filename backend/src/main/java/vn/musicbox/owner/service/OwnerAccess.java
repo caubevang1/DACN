@@ -1,7 +1,5 @@
 package vn.musicbox.owner.service;
 
-import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,22 +30,5 @@ public class OwnerAccess {
     public boolean ownsAnyVenue(long userId) {
         return jdbc.sql("SELECT EXISTS (SELECT 1 FROM venues WHERE owner_id = ? AND status <> 'MERGED')")
                 .param(userId).query(Boolean.class).single();
-    }
-
-    public List<OwnedVenue> venuesOf(long userId) {
-        return jdbc.sql("""
-                SELECT v.id, v.name, v.slug, v.status,
-                       (SELECT count(*) FROM proposals p WHERE p.venue_id = v.id AND p.status = 'AWAITING_OWNER') AS awaiting
-                FROM venues v
-                WHERE v.owner_id = ? AND v.status <> 'MERGED'
-                ORDER BY v.name
-                """)
-                .param(userId)
-                .query(OwnedVenue.class)
-                .list();
-    }
-
-    /** {@code awaiting}: changes from the owner's posts waiting for confirmation. */
-    public record OwnedVenue(long id, String name, String slug, String status, long awaiting) {
     }
 }

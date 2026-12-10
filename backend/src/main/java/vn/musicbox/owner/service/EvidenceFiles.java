@@ -2,6 +2,8 @@ package vn.musicbox.owner.service;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -13,9 +15,11 @@ import vn.musicbox.shared.storage.FileStorage;
 import vn.musicbox.shared.storage.FileStorage.StoredFile;
 import vn.musicbox.shared.storage.FileStorage.StoredFileNotFoundException;
 
-/** Ownership evidence (image or PDF, max 10 MB) in S3; type detected from magic bytes. */
+/** Ownership evidence (images or PDF, max 10 MB each, up to 5 per request) in S3; type detected from magic bytes. */
 @Component
 public class EvidenceFiles {
+
+    public static final int MAX_FILES = 5;
 
     private final FileStorage storage;
     private final Clock clock;
@@ -25,7 +29,21 @@ public class EvidenceFiles {
         this.clock = clock;
     }
 
-    public String store(byte[] bytes) {
+    /** Checks every file first, then stores them; a failure part way deletes the ones already stored. */
+    public List<String> storeAll(List<byte[]> files) {
+        if (files.size() > MAX_FILES) {
+            throw ApiException.badRequest("EVIDENCE_TOO_MANY", "Gửi tối đa " + MAX_FILES + " tệp");
+        }
+        files.forEach(EvidenceFiles::type);
+        List<String> keys = new ArrayList<>();
+        orDelete(keys, () -> {
+            files.forEach(f -> keys.add(store(f)));
+            return null;
+        });
+        return List.copyOf(keys);
+    }
+
+    private String store(byte[] bytes) {
         String mime = type(bytes);
         LocalDate today = LocalDate.now(clock);
         String ext = switch (mime) {
@@ -47,12 +65,12 @@ public class EvidenceFiles {
         }
     }
 
-    /** Runs {@code work}; deletes the stored file if it fails. */
-    public <T> T orDelete(String key, Supplier<T> work) {
+    /** Runs {@code work}; deletes the stored files if it fails. */
+    public <T> T orDelete(List<String> keys, Supplier<T> work) {
         try {
             return work.get();
         } catch (RuntimeException e) {
-            if (key != null) {
+            for (String key : keys) {
                 try {
                     storage.delete(key);
                 } catch (RuntimeException ignored) {

@@ -16,7 +16,7 @@ import org.springframework.core.io.ClassPathResource;
 public final class Prompts {
 
     public static final String EXTRACT_PRICE = "extract-price-v1";
-    public static final String READ_POST = "read-post-v1";
+    public static final String READ_POST = "read-post-v2";
     public static final String JUDGE_DUPLICATE = "judge-duplicate-v1";
     public static final String NORMALIZE_ADDRESS = "normalize-address-v1";
     public static final String PARSE_SEARCH = "parse-search-v1";
