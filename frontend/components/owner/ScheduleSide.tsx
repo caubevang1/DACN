@@ -245,19 +245,22 @@ type ManualProps = {
   kind: "WALK_IN" | "BLOCK";
   onKind: (kind: "WALK_IN" | "BLOCK") => void;
   busy: boolean;
-  onSubmit: (phone: string) => void;
+  /** trimmed, empty when not given; only used for a walk-in */
+  onSubmit: (contact: { name: string; phone: string }) => void;
   onClear: () => void;
 };
 
 /** Selected free time: record a walk-in customer or block the slot. */
 export function ManualForm({ roomName, timeText, kind, onKind, busy, onSubmit, onClear }: ManualProps) {
+  const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
+  const optional = <span className="font-normal text-muted-foreground">(không bắt buộc)</span>;
   return (
     <form
       className="flex flex-col gap-3.5"
       onSubmit={(e) => {
         e.preventDefault();
-        onSubmit(phone.trim());
+        onSubmit({ name: name.trim(), phone: phone.trim() });
       }}
     >
       <p className="text-sm">
@@ -281,19 +284,26 @@ export function ManualForm({ roomName, timeText, kind, onKind, busy, onSubmit, o
         </ToggleGroupItem>
       </ToggleGroup>
       {kind === "WALK_IN" && (
-        <FormField
-          label={
-            <>
-              SĐT khách <span className="font-normal text-muted-foreground">(không bắt buộc)</span>
-            </>
-          }
-          name="walkInPhone"
-          type="tel"
-          inputMode="tel"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          placeholder="0912345678"
-        />
+        <>
+          <FormField
+            label={<>Tên khách {optional}</>}
+            name="walkInName"
+            autoComplete="off"
+            maxLength={100}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Anh Minh"
+          />
+          <FormField
+            label={<>SĐT khách {optional}</>}
+            name="walkInPhone"
+            type="tel"
+            inputMode="tel"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="0912345678"
+          />
+        </>
       )}
       <div className="flex gap-2 [&>*]:flex-1">
         <Button type="button" variant="outline" onClick={onClear} disabled={busy}>

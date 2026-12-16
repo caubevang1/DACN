@@ -278,6 +278,29 @@ class PipelineApiTests {
     }
 
     @Test
+    void scheduledOwnerPriceIsComparedAndProtectedOnItsEffectiveDay() throws Exception {
+        TestVenue v = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        long scheduled = jdbc.sql("""
+                INSERT INTO price_lists (venue_id, origin, status, effective_from, confirmed_at)
+                VALUES (?, 'OWNER', 'SCHEDULED', '2026-12-20', '2026-12-09') RETURNING id
+                """).param(v.id).query(Long.class).single();
+        jdbc.sql("""
+                INSERT INTO price_rules (price_list_id, room_type_id, day_group, start_time, end_time, price_per_hour)
+                SELECT ?, id, '{1,2,3,4,5,6,7}', '09:00', '23:00', 75000 FROM room_types WHERE venue_id = ?
+                """).params(scheduled, v.id).update();
+        String proposed = priceContent(60000).replace("\"effectiveFrom\": null", "\"effectiveFrom\": \"2026-12-20\"");
+        long id = proposal(v.id, null, "PRICE_LIST", proposed, 1, 0.9);
+        mvc.perform(auth(get("/api/admin/proposals/" + id)))
+                .andExpect(jsonPath("$.current.rules[0].pricePerHour").value(75000))
+                .andExpect(jsonPath("$.guard", containsString("09/12/2026")));
+        mvc.perform(auth(json(post("/api/admin/proposals/" + id + "/approve"), "{\"venueVersion\": 1}")))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("PROPOSAL_AUTO_REJECTED"));
+        assertThat(jdbc.sql("SELECT price_list_on(?, DATE '2026-12-20')").param(v.id)
+                .query(Long.class).single()).isEqualTo(scheduled);
+    }
+
+    @Test
     void ownerPricesOlderThan30DaysCanBeReplaced() throws Exception {
         TestVenue v = venue("OWNER_CONFIRMED", LocalDate.of(2026, 11, 1));
         long p = proposal(v.id, source(v.id, "IMAGE", null, null), "PRICE_LIST", priceContent(60000), 1, 0.9);
@@ -498,7 +521,7 @@ class PipelineApiTests {
         long approximate = proposal(approx.id, null, "ADDRESS", """
                 {"address": "Ngõ 34 Trần Thái Tông, Hà Nội", "lat": 21.0336, "lng": 105.788, "wardMatched": true,
                  "approximate": true}""", 1, 0.6);
-        long outdated = proposal(stale.id, null, "EVENT", event("Cũ"), 0, 0.9);
+        long outdated = proposal(stale.id, null, "PRICE_LIST", priceContent(50000), 0, 0.9);
         long reviewed = proposal(clean.id, null, "EVENT", event("Đã từ chối"), 1, 0.9);
         mvc.perform(auth(json(post("/api/admin/proposals/" + reviewed + "/reject"), "{\"note\": \"Trùng\"}")))
                 .andExpect(status().isOk());
@@ -543,15 +566,83 @@ class PipelineApiTests {
         long address = proposal(b.id, null, "ADDRESS", """
                 {"address": "12 Ngõ 34 Trần Thái Tông, Hà Nội", "lat": 21.0336, "lng": 105.788, "wardMatched": true}""", 1, 0.9);
 
-        String res = mvc.perform(auth(post("/api/admin/proposals/approve-all").param("type", "EVENT")))
+        String preview = mvc.perform(auth(get("/api/admin/proposals/approve-all/preview").param("type", "EVENT")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        long late = proposal(a.id, null, "EVENT", event("Arrived later"), 1, 0.21);
+        mvc.perform(auth(post("/api/admin/proposals/approve-all"))).andExpect(status().isBadRequest());
+        String res = mvc.perform(auth(json(post("/api/admin/proposals/approve-all").param("type", "EVENT"), preview)))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat((Integer) JsonPath.read(res, "$.done")).isGreaterThanOrEqualTo(2);
+        assertThat(jdbc.sql("SELECT status FROM proposals WHERE id = ?").param(late)
+                .query(String.class).single()).isEqualTo("PENDING");
         assertThat(jdbc.sql("SELECT status FROM proposals WHERE id IN (?, ?, ?) ORDER BY id")
                 .params(first, second, address).query(String.class).list())
                 .containsExactly("APPROVED", "APPROVED", "PENDING");
         mvc.perform(auth(post("/api/admin/proposals/approve-all").param("type", "BOGUS")))
                 .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void approveAllClearsAVenuesEventsAndThePreviewCountsTheUnsureOnes() throws Exception {
+        jdbc.sql("DELETE FROM proposals WHERE status = 'PENDING'").update();
+        TestVenue venue = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue other = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        TestVenue merged = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        long sure = proposal(venue.id, null, "EVENT", event("Một"), 1, 1.0);
+        long atThreshold = proposal(venue.id, null, "EVENT", event("Hai"), 1, 0.85);
+        long unsure = proposal(venue.id, null, "EVENT", event("Ba"), 1, 0.84);
+        long outdated = proposal(venue.id, null, "EVENT", event("Bốn"), 0, 0.3);
+        // less sure than the events, yet approved before they bump the venue version
+        long price = proposal(venue.id, null, "PRICE_LIST", priceContent(50000), 1, 0.7);
+        long secondPrice = proposal(venue.id, null, "PRICE_LIST", priceContent(60000), 1, 0.6);
+        long outdatedPrice = proposal(other.id, null, "PRICE_LIST", priceContent(50000), 0, 0.5);
+        long gone = proposal(merged.id, null, "EVENT", event("Quán đã gộp"), 1, 0.9);
+        jdbc.sql("UPDATE venues SET status = 'MERGED', merged_into_id = ? WHERE id = ?").params(other.id, merged.id).update();
+
+        mvc.perform(auth(get("/api/admin/proposals/approve-all/preview").param("type", "EVENT")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approvable").value(4))
+                .andExpect(jsonPath("$.lowConfidence").value(2))
+                .andExpect(jsonPath("$.heldBack").value(1))
+                .andExpect(jsonPath("$.threshold").value(0.85));
+        String preview = mvc.perform(auth(get("/api/admin/proposals/approve-all/preview")))
+                .andExpect(jsonPath("$.approvable").value(5))
+                .andExpect(jsonPath("$.lowConfidence").value(3))
+                .andExpect(jsonPath("$.heldBack").value(3))
+                .andReturn().getResponse().getContentAsString();
+        mvc.perform(get("/api/admin/proposals/approve-all/preview")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token("khach@example.com")))
+                .andExpect(status().isForbidden());
+
+        // the preview changed nothing, and the approval does what it announced
+        mvc.perform(auth(json(post("/api/admin/proposals/approve-all"), preview)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.done").value(5))
+                .andExpect(jsonPath("$.skipped", hasSize(0)));
+        assertThat(jdbc.sql("SELECT id FROM proposals WHERE venue_id IN (?, ?, ?) AND status = 'APPROVED' ORDER BY id")
+                .params(venue.id, other.id, merged.id).query(Long.class).list())
+                .containsExactly(sure, atThreshold, unsure, outdated, price);
+        assertThat(jdbc.sql("SELECT id FROM proposals WHERE venue_id IN (?, ?, ?) AND status = 'PENDING' ORDER BY id")
+                .params(venue.id, other.id, merged.id).query(Long.class).list())
+                .containsExactly(secondPrice, outdatedPrice, gone);
+    }
+
+    @Test
+    void previewCanPassFiveHundredBlockedRowsAndDetectEdits() throws Exception {
+        TestVenue v = venue("ADMIN", LocalDate.of(2026, 10, 1));
+        jdbc.sql("""
+                INSERT INTO proposals (venue_id,target_type,content,confidence,model,prompt_version,input_hash,base_version)
+                SELECT ?,'EVENT','{"warnings":["Check"]}'::jsonb,0.99,'fake','test',md5(i::text),1
+                FROM generate_series(1,500) i
+                """).param(v.id).update();
+        long changed = proposal(v.id, null, "EVENT", event("First"), 1, 0.9);
+        String preview = mvc.perform(auth(get("/api/admin/proposals/approve-all/preview").param("type", "EVENT")))
+                .andExpect(jsonPath("$.approvable").value(1)).andExpect(jsonPath("$.heldBack").value(500))
+                .andReturn().getResponse().getContentAsString();
+        jdbc.sql("UPDATE proposals SET content = CAST(? AS jsonb) WHERE id = ?").params(event("Edited"), changed).update();
+        mvc.perform(auth(json(post("/api/admin/proposals/approve-all"), preview)))
+                .andExpect(jsonPath("$.done").value(0)).andExpect(jsonPath("$.skipped", hasSize(1)));
     }
 
     // ---------------------------------------------------------------- helpers

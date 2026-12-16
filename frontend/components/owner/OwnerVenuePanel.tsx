@@ -108,7 +108,7 @@ export default function OwnerVenuePanel({ params }: { params: Promise<{ id: stri
           priceList: changed.includes("prices") ? { ...draft.prices, warnings: undefined } : null,
         },
       });
-      toast.success("Đã lưu. Thông tin mới hiển thị ngay trên trang quán.");
+      toast.success("Đã lưu thay đổi.");
       window.dispatchEvent(new Event(OWNER_VENUES_CHANGED));
       setReload((r) => r + 1);
     } catch (err) {
@@ -206,9 +206,15 @@ export default function OwnerVenuePanel({ params }: { params: Promise<{ id: stri
           id="prices"
           title="Bảng giá"
           badge={data.priceOrigin ? <StatusBadge status={priceOrigin(data.priceOrigin as PriceOrigin)} /> : null}
-          description="Lưu là công bố ngay trên trang quán."
+          description="Giá áp dụng theo ngày khách sử dụng phòng. Đơn đã đặt giữ nguyên giá."
           last
         >
+          {data.scheduledPriceDates?.length > 0 && (
+            <p className="mb-3 text-sm text-text-secondary">
+              Đã lên lịch đổi giá ngày {data.scheduledPriceDates.map((day) => formatDate(day)).join(", ")}.
+              Bên dưới là bảng giá hiện tại. Lưu cùng ngày sẽ thay bảng giá đã lên lịch cho ngày đó.
+            </p>
+          )}
           <PriceDraftEditor
             draft={draft.prices}
             current={data.priceList}

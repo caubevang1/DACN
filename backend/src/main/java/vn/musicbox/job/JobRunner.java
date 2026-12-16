@@ -3,7 +3,12 @@ package vn.musicbox.job;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
+
+import jakarta.annotation.PreDestroy;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -18,12 +23,29 @@ public class JobRunner {
 
     private static final Logger log = LoggerFactory.getLogger(JobRunner.class);
 
+    private final ScheduledExecutorService heartbeat = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().daemon().name("job-lease").factory());
     private final JobQueue queue;
     private final Map<String, JobHandler> handlers;
 
     public JobRunner(JobQueue queue, List<JobHandler> handlers) {
         this.queue = queue;
         this.handlers = handlers.stream().collect(Collectors.toMap(JobHandler::type, Function.identity()));
+    }
+
+    @PreDestroy
+    void stop() {
+        heartbeat.shutdownNow();
+    }
+
+    private void renew(Job job) {
+        try {
+            if (!queue.renew(job)) {
+                log.warn("Job #{} no longer owns its lease", job.id());
+            }
+        } catch (RuntimeException e) {
+            log.warn("Could not renew job #{}", job.id(), e);
+        }
     }
 
     /** Runs one job; false when nothing is due. */
@@ -39,9 +61,11 @@ public class JobRunner {
             return true;
         }
         long started = System.nanoTime();
+        long interval = JobQueue.LOCK.toSeconds() / 3;
+        var task = heartbeat.scheduleAtFixedRate(() -> renew(job), interval, interval, TimeUnit.SECONDS);
         try {
             handler.handle(job);
-            queue.complete(job.id());
+            if (!queue.complete(job)) return true;
             log.info("Job {} #{} done in {} ms", job.type(), job.id(), (System.nanoTime() - started) / 1_000_000);
         } catch (JobFailedException e) {
             log.warn("Job {} #{} failed (attempt {}): {}", job.type(), job.id(), job.attempts(), e.getMessage());
@@ -50,6 +74,8 @@ public class JobRunner {
             // unexpected errors (network, database) are treated as transient
             log.warn("Job {} #{} failed (attempt {})", job.type(), job.id(), job.attempts(), e);
             queue.fail(job, e.getClass().getSimpleName() + ": " + e.getMessage(), true);
+        } finally {
+            task.cancel(false);
         }
         return true;
     }

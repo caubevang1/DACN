@@ -29,6 +29,13 @@
     transform 0.15s,
     background 0.15s;
 }
+/* long venue names are cut with "…" (the full name is the marker's title and in the venue card); the cut is on the inner
+   text so the arrow and the deal dot, drawn outside the pill, are not clipped */
+.mb-pin-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .mb-pin > span::after {
   /* mũi nhọn */
   content: "";

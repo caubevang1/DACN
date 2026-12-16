@@ -50,6 +50,7 @@ public class VenueSearchRepository {
             Integer maxPrice,
             LocalDateTime windowFrom,
             LocalDateTime windowTo,
+            boolean availableOnly,
             boolean openNow,
             boolean promotion,
             boolean overnight,
@@ -74,6 +75,23 @@ public class VenueSearchRepository {
         Map<String, Object> params = new HashMap<>();
         params.put("now", now);
         params.put("today", now.toLocalDate());
+        params.put("priceDay", c.hasWindow() ? c.windowFrom().toLocalDate() : now.toLocalDate());
+        String available = "";
+        if (c.availableOnly()) {
+            long minutes = java.time.Duration.between(c.windowFrom(), c.windowTo()).toMinutes();
+            if (c.windowFrom().isBefore(now) || c.windowFrom().isAfter(now.plusDays(30))
+                    || c.windowFrom().getMinute() % 30 != 0 || minutes % 30 != 0 || minutes > 720) {
+                return new VenuePage(List.of(), 0, c.page(), c.size());
+            }
+            params.put("duration", minutes);
+            params.put("people", c.people());
+            params.put("minPrice", c.minPrice());
+            params.put("maxPrice", c.maxPrice());
+            available = """
+                     JOIN LATERAL available_room_prices(v.id, :wFrom, :wTo, :now,
+                         CAST(:people AS integer), CAST(:minPrice AS integer), CAST(:maxPrice AS integer)) p ON true
+                    """;
+        }
 
         // per price rule: group size, time window
         StringBuilder ruleCond = new StringBuilder();
@@ -136,12 +154,14 @@ public class VenueSearchRepository {
         if (c.hasWindow()) {
             where.append(" AND venue_open_during(v.id, :wFrom, :wTo)");
         }
-        if (c.minPrice() != null || c.maxPrice() != null) {
+        if (c.availableOnly()) {
+            where.append(" AND v.owner_id IS NOT NULL AND v.accepts_online_booking AND v.min_booking_minutes <= :duration");
+        } else if (c.minPrice() != null || c.maxPrice() != null) {
             where.append(" ").append("""
                      AND EXISTS (SELECT 1 FROM price_lists pl
                                  JOIN price_rules r ON r.price_list_id = pl.id
                                  JOIN room_types rt ON rt.id = r.room_type_id
-                                 WHERE pl.venue_id = v.id AND pl.status = 'ACTIVE'""").append(ruleCond);
+                                 WHERE pl.id = price_list_on(v.id, :priceDay)""").append(ruleCond);
             if (c.minPrice() != null) {
                 where.append(" AND r.price_per_hour >= :minPrice");
                 params.put("minPrice", c.minPrice());
@@ -155,7 +175,7 @@ public class VenueSearchRepository {
             where.append(" AND EXISTS (SELECT 1 FROM room_types rt WHERE rt.venue_id = v.id AND rt.max_capacity >= :people)");
         }
 
-        long total = jdbc.sql("SELECT count(*) FROM venues v" + where).params(params).query(Long.class).single();
+        long total = jdbc.sql("SELECT count(*) FROM venues v " + available + where).params(params).query(Long.class).single();
 
         String sql = """
                 SELECT v.id, v.slug, v.name, coalesce(v.address_norm, v.address_raw) AS address, v.ward,
@@ -177,12 +197,8 @@ public class VenueSearchRepository {
                 FROM venues v
                 LEFT JOIN chains c ON c.id = v.chain_id
                 LEFT JOIN venue_pages vp ON vp.venue_id = v.id
-                LEFT JOIN price_lists apl ON apl.venue_id = v.id AND apl.status = 'ACTIVE'
-                LEFT JOIN LATERAL (
-                    SELECT min(r.price_per_hour) AS price_from, max(r.price_per_hour) AS price_to
-                    FROM price_rules r JOIN room_types rt ON rt.id = r.room_type_id
-                    WHERE r.price_list_id = apl.id%s
-                ) p ON true
+                LEFT JOIN price_lists apl ON apl.id = price_list_on(v.id, :priceDay)
+                %s
                 %s
                 ORDER BY %s
                 LIMIT :limit OFFSET :offset
@@ -190,7 +206,13 @@ public class VenueSearchRepository {
                 c.hasPoint() ? "round(ST_Distance(v.location, " + POINT + "))::int" : "NULL::int",
                 c.q() != null ? "word_similarity(search_text(:q), search_text(v.name))" : "NULL::real",
                 VenueAvatarRepository.SHOWN_KEY,
-                ruleCond,
+                c.availableOnly() ? available : """
+                        LEFT JOIN LATERAL (
+                            SELECT min(r.price_per_hour) AS price_from, max(r.price_per_hour) AS price_to
+                            FROM price_rules r JOIN room_types rt ON rt.id = r.room_type_id
+                            WHERE r.price_list_id = apl.id%s
+                        ) p ON true
+                        """.formatted(ruleCond),
                 where,
                 orderBy(c));
         params.put("limit", c.size());

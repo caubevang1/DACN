@@ -1,9 +1,14 @@
 import { CircleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** A text control drawn inside a {@link FieldBox} or {@link FieldCell}: no frame of its own. */
-export const BARE_INPUT =
-  "w-full min-w-0 bg-transparent p-0 text-[15px] leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed";
+/**
+ * A text control drawn inside a {@link FieldBox} or {@link FieldCell}: no frame of its own. The browser's autofill tint
+ * is clipped to the text, which is painted over it, so a filled field looks like a typed one.
+ */
+export const BARE_INPUT = cn(
+  "w-full min-w-0 bg-transparent p-0 text-[15px] leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed",
+  "autofill:bg-clip-text autofill:[-webkit-text-fill-color:var(--foreground)]",
+);
 
 /** Frame states shared by the single field and the grouped fields: hover, focus (2px dark), error (red), disabled. */
 const FRAME = cn(

@@ -39,7 +39,7 @@ public class VenueQueryService {
 
     /** Every matching venue by name, up to 200. */
     private static final VenueSearchParams ALL_BY_NAME = new VenueSearchParams(null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, null, null, "name", 0, 200);
+            null, null, null, null, null, null, null, null, null, null, null, null, null, null, "name", 0, 200);
 
     private final VenueSearchRepository search;
     private final VenueDetailRepository detail;
@@ -74,7 +74,7 @@ public class VenueQueryService {
             return new MergedVenue("MERGED", v.mergedIntoSlug());
         }
         List<RoomTypeView> roomTypes = detail.roomTypes(v.id());
-        PriceListView priceList = detail.activePriceList(v.id())
+        PriceListView priceList = detail.activePriceList(v.id(), now.toLocalDate())
                 .map(pl -> priceList(pl, roomTypes, now.toLocalDate()))
                 .orElse(null);
         return new VenueDetail(v.id(), v.slug(), v.name(), v.status(), v.address(), v.ward(), v.lat(), v.lng(),
@@ -129,6 +129,7 @@ public class VenueQueryService {
         Bounds bounds = p.hasBounds() ? new Bounds(p.south(), p.west(), p.north(), p.east()) : null;
         return new Criteria(blankToNull(p.q()), p.lat(), p.lng(), p.hasPoint() ? p.radiusOrDefault() : null, bounds,
                 wards(p.ward()), chainId, savedBy, p.people(), p.minPrice(), p.maxPrice(), from, to,
+                p.hasTimeWindow() && !Boolean.FALSE.equals(p.availableOnly()),
                 Boolean.TRUE.equals(p.openNow()), Boolean.TRUE.equals(p.promotion()),
                 Boolean.TRUE.equals(p.overnight()), p.sort(), p.pageOrDefault(), p.sizeOrDefault());
     }

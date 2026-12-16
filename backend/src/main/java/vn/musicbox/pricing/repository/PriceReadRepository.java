@@ -2,6 +2,7 @@ package vn.musicbox.pricing.repository;
 
 import java.sql.Array;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.ArrayList;
@@ -25,7 +26,10 @@ public class PriceReadRepository {
 
     private final JdbcClient jdbc;
 
-    public PriceReadRepository(JdbcClient jdbc) {
+    private final Clock clock;
+
+    public PriceReadRepository(JdbcClient jdbc, Clock clock) {
+        this.clock = clock;
         this.jdbc = jdbc;
     }
 
@@ -45,15 +49,31 @@ public class PriceReadRepository {
         return out;
     }
 
-    /** Active price list, shaped like proposal content for diffing. */
+    public List<LocalDate> scheduledDates(long venueId) {
+        return jdbc.sql("""
+                SELECT effective_from FROM price_lists
+                WHERE venue_id = ? AND status = 'SCHEDULED' AND effective_from > ? ORDER BY effective_from
+                """).params(venueId, LocalDate.now(clock)).query(LocalDate.class).list();
+    }
+
     public Optional<ActivePrice> activePrice(long venueId) {
+        return priceOn(venueId, LocalDate.now(clock));
+    }
+
+    /** A backdated correction replaces the current tariff. A future update changes its own day. */
+    public Optional<ActivePrice> priceForChange(long venueId, LocalDate effectiveFrom) {
+        LocalDate today = LocalDate.now(clock);
+        return priceOn(venueId, effectiveFrom != null && effectiveFrom.isAfter(today) ? effectiveFrom : today);
+    }
+
+    public Optional<ActivePrice> priceOn(long venueId, LocalDate date) {
         record Head(long id, String origin, LocalDate effectiveFrom, LocalDate confirmedAt) {
         }
         Optional<Head> head = jdbc.sql("""
                 SELECT id, origin, effective_from, confirmed_at FROM price_lists
-                WHERE venue_id = ? AND status = 'ACTIVE'
+                WHERE id = price_list_on(?, ?)
                 """)
-                .param(venueId)
+                .params(venueId, date)
                 .query((rs, i) -> new Head(rs.getLong("id"), rs.getString("origin"),
                         rs.getObject("effective_from", LocalDate.class), rs.getObject("confirmed_at", LocalDate.class)))
                 .optional();

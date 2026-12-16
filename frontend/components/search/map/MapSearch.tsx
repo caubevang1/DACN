@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from "react";
 import { AiTag } from "@/components/common/AiTag";
 import { Count } from "@/components/common/Count";
 import { LazyVenueMap } from "@/components/map/lazy";
-import type { MapPoint } from "@/components/map/VenueMap";
+import type { CoveredArea, MapPoint } from "@/components/map/VenueMap";
+import { useIsMobile } from "@/hooks/use-media-query";
 import { apiRequest } from "@/lib/api/client";
 import type { MapBounds } from "@/lib/map/config";
 import {
@@ -21,15 +22,20 @@ import { currentTab, type SearchTab } from "@/lib/search/tabs";
 import type { SearchIntent } from "@/lib/types/search";
 import type { VenuePage, VenueSummary } from "@/lib/types/venue";
 import { cn } from "@/lib/utils";
-import { formatDistance, formatPrice, openState } from "@/lib/venue/format";
+import { formatDistance, openState } from "@/lib/venue/format";
 import FilterDialog, { type FilterSection } from "../FilterDialog";
 import { RadiusSlider } from "../RadiusSlider";
+import { SEARCH_PLACEHOLDER } from "../SearchPill";
 import { useSentenceSearch } from "../useSentenceSearch";
 import { useVenueSearch } from "../useVenueSearch";
 import VenueQuickView from "./VenueQuickView";
 
 const PAGE_SIZE = 200;
 const NEARBY_DEALS = 3;
+
+/** the map under the venue panel: keep in step with the panel (w-[436px]) and the sheet (max-h-[70%]) below */
+const UNDER_PANEL: CoveredArea = { left: 436 };
+const UNDER_SHEET: CoveredArea = { bottomShare: 0.7 };
 
 type Picked = { venue: VenueSummary; tab?: "deals" };
 
@@ -54,7 +60,7 @@ export default function MapSearch() {
           id: v.id,
           lat: v.lat!,
           lng: v.lng!,
-          label: v.priceFrom != null ? formatPrice(v.priceFrom) : v.name.split(/\s+/).slice(0, 2).join(" "),
+          label: v.name,
           closed: openState(v) === "CLOSED",
           deal: v.hasPromotion,
         })),
@@ -64,6 +70,7 @@ export default function MapSearch() {
     ? { lat: Number(params.get("lat")), lng: Number(params.get("lng")), radiusKm: Number(params.get("radiusKm") ?? DEFAULT_RADIUS_KM) }
     : null;
   const open = picked != null;
+  const isMobile = useIsMobile();
 
   async function locate() {
     const pos = await search.nearMe();
@@ -114,10 +121,12 @@ export default function MapSearch() {
         points={points}
         center={center}
         activeId={picked?.venue.id ?? null}
+        covered={isMobile ? UNDER_SHEET : UNDER_PANEL}
         onSelect={(id) => {
           const v = items.find((i) => i.id === id);
           if (v) setPicked({ venue: v });
         }}
+        onBackgroundClick={() => setPicked(null)}
         fit={!hasBounds(params)}
         onUserMove={setMoved}
         controls="bottom-right"
@@ -126,76 +135,69 @@ export default function MapSearch() {
         className={cn("isolate", open && "max-md:[&_[data-slot=map-controls]]:hidden")}
       />
 
-      {/* search and filters float over the map */}
-      <div
-        className={cn(
-          "pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col gap-2.5 md:inset-x-4 md:top-4 md:flex-row md:items-start md:gap-4",
-        )}
-      >
-        <div className="pointer-events-auto flex items-center gap-2 md:w-[404px] md:shrink-0">
-          <form
-            role="search"
-            onSubmit={sentence.submit}
-            className="flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-card pr-1.5 pl-4 shadow-[0_2px_6px_rgb(0_0_0/.15),0_6px_20px_rgb(0_0_0/.08)] md:h-[52px]"
-          >
-            <Search className="size-5 shrink-0" aria-hidden />
-            <input
-              value={sentence.text}
-              onChange={(e) => sentence.setText(e.target.value)}
-              maxLength={200}
-              enterKeyHint="search"
-              placeholder="Bạn muốn hát thế nào?"
-              aria-label="Tìm quán bằng câu tự nhiên"
-              className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-secondary md:text-[15px]"
-            />
-            {sentence.viaAi && <AiTag className="hidden shrink-0 md:inline-flex" />}
-            <button
-              type="submit"
-              aria-label="Tìm"
-              disabled={sentence.parsing}
-              className="hidden size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 md:flex"
+      {/* search and filters float over the map; a picked venue has it to itself */}
+      {!open && (
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 flex flex-col gap-2.5 md:inset-x-4 md:top-4 md:flex-row md:items-start md:gap-4">
+          <div className="pointer-events-auto flex items-center gap-2 md:w-[404px] md:shrink-0">
+            <form
+              role="search"
+              onSubmit={sentence.submit}
+              className="flex h-12 min-w-0 flex-1 items-center gap-2.5 rounded-full bg-card pr-1.5 pl-4 shadow-[0_2px_6px_rgb(0_0_0/.15),0_6px_20px_rgb(0_0_0/.08)] md:h-[52px]"
             >
-              <Search className="size-[18px]" aria-hidden />
+              <Search className="size-5 shrink-0" aria-hidden />
+              <input
+                value={sentence.text}
+                onChange={(e) => sentence.setText(e.target.value)}
+                maxLength={200}
+                enterKeyHint="search"
+                placeholder={SEARCH_PLACEHOLDER}
+                aria-label="Tìm quán bằng câu tự nhiên"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-text-secondary md:text-[15px]"
+              />
+              {sentence.viaAi && <AiTag className="hidden shrink-0 md:inline-flex" />}
+              <button
+                type="submit"
+                aria-label="Tìm"
+                disabled={sentence.parsing}
+                className="hidden size-10 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-60 md:flex"
+              >
+                <Search className="size-[18px]" aria-hidden />
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={() => setFilters({ open: true })}
+              aria-label={count > 0 ? `Bộ lọc, ${count} đang bật` : "Bộ lọc"}
+              className="relative flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-card shadow-[0_2px_8px_rgb(0_0_0/.18)] md:hidden"
+            >
+              <SlidersHorizontal className="size-5" aria-hidden />
+              <Count value={count} className="absolute -top-1 -right-1" />
             </button>
-          </form>
-          <button
-            type="button"
-            onClick={() => setFilters({ open: true })}
-            aria-label={count > 0 ? `Bộ lọc, ${count} đang bật` : "Bộ lọc"}
-            className="relative flex size-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-card shadow-[0_2px_8px_rgb(0_0_0/.18)] md:hidden"
-          >
-            <SlidersHorizontal className="size-5" aria-hidden />
-            <Count value={count} className="absolute -top-1 -right-1" />
-          </button>
+          </div>
+          <div className="pointer-events-auto -mr-3 flex gap-2 overflow-x-auto pr-3 [scrollbar-width:none] md:mr-0 md:pt-1.5 md:pr-0">
+            {chips.map((c) => (
+              <MapChip key={c.key} on={c.on} onClick={c.onClick} disabled={c.key === "near" && search.locating}>
+                <c.icon className="size-4" aria-hidden />
+                {c.label}
+              </MapChip>
+            ))}
+            {tab === "near" && (
+              <RadiusSlider
+                params={params}
+                onApply={apply}
+                className="h-[34px] shrink-0 rounded-full bg-card px-3.5 text-[13px] shadow-[0_2px_6px_rgb(0_0_0/.12)] md:h-10 md:px-4 md:text-sm"
+              />
+            )}
+            <span className="hidden md:contents">
+              <MapChip on={false} onClick={() => setFilters({ open: true })}>
+                <SlidersHorizontal className="size-4" aria-hidden />
+                Bộ lọc
+                <Count value={count} />
+              </MapChip>
+            </span>
+          </div>
         </div>
-        <div
-          className={cn(
-            "pointer-events-auto -mr-3 flex gap-2 overflow-x-auto pr-3 [scrollbar-width:none] md:mr-0 md:pt-1.5 md:pr-0",
-            open && "md:ml-4",
-          )}
-        >
-          {chips.map((c) => (
-            <MapChip key={c.key} on={c.on} onClick={c.onClick} disabled={c.key === "near" && search.locating}>
-              <c.icon className="size-4" aria-hidden />
-              {c.label}
-            </MapChip>
-          ))}
-          {tab === "near" && (
-            <RadiusSlider
-              params={params}
-              onApply={apply}
-              className="h-[34px] shrink-0 rounded-full bg-card px-3.5 text-[13px] shadow-[0_2px_6px_rgb(0_0_0/.12)] md:h-10 md:px-4 md:text-sm"
-            />
-          )}
-          <span className="hidden md:contents">
-            <MapChip on={false} onClick={() => setFilters({ open: true })}>
-              <SlidersHorizontal className="size-4" aria-hidden />
-              Bộ lọc
-              <Count value={count} />
-            </MapChip>
-          </span>
-        </div>
-      </div>
+      )}
 
       {/* desktop: the picked venue on the left */}
       {picked && (
@@ -224,14 +226,11 @@ export default function MapSearch() {
         </div>
       )}
 
-      {moved && (
+      {moved && !open && (
         <button
           type="button"
           onClick={searchHere}
-          className={cn(
-            "absolute bottom-8 z-10 flex h-10 -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full bg-card px-4 text-sm font-semibold shadow-[0_4px_16px_rgb(0_0_0/.18)] hover:bg-muted",
-            open ? "left-1/2 max-md:hidden md:left-[calc(50%+218px)]" : "left-1/2",
-          )}
+          className="absolute bottom-8 left-1/2 z-10 flex h-10 -translate-x-1/2 cursor-pointer items-center gap-2 rounded-full bg-card px-4 text-sm font-semibold shadow-[0_4px_16px_rgb(0_0_0/.18)] hover:bg-muted"
         >
           <Search className="size-4" aria-hidden />
           Tìm trong khu vực này

@@ -204,7 +204,7 @@ class OwnerWorkerTests {
             }
         });
         Job job = new Job(1, JobTypes.SEND_NOTIFICATION, tools.jackson.databind.json.JsonMapper.builder().build()
-                .valueToTree(Map.of("notificationId", id)), 1);
+                .valueToTree(Map.of("notificationId", id)), 1, java.util.UUID.randomUUID());
         resetChannels(id);
         handler.handle(job);
         assertThat(emailStatus(id)).isEqualTo("SENT");

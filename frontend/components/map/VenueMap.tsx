@@ -2,7 +2,7 @@
 
 import type { LatLngBoundsExpression, LatLngTuple } from "leaflet";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { Circle, Marker, useMap } from "react-leaflet";
+import { Circle, Marker, useMap, useMapEvents } from "react-leaflet";
 import { HANOI, type MapBounds } from "@/lib/map/config";
 import BaseTiles from "./BaseTiles";
 import MapView from "./MapView";
@@ -19,14 +19,21 @@ export type MapPoint = {
   deal?: boolean;
 };
 
+/** Part of the map under a panel: pixels from the left, share (0–1) of the height from the bottom. */
+export type CoveredArea = { left?: number; bottomShare?: number };
+
 type Props = {
   points: MapPoint[];
   /** User location and search radius (km) */
   center?: { lat: number; lng: number; radiusKm?: number } | null;
   /** venue highlighted from the list (hover) or picked on the map */
   activeId?: number | null;
+  /** set when a panel opens with the active venue: the map slides just enough to keep its pin out of this area */
+  covered?: CoveredArea;
   onHover?: (id: number | null) => void;
   onSelect?: (id: number) => void;
+  /** a click on the map itself: not on a pin, a cluster or a button, and not the end of a drag */
+  onBackgroundClick?: () => void;
   /** refits the view to the results whenever they change (off once the user picked an area) */
   fit?: boolean;
   /** the viewport after the user panned or zoomed (not after the map refits itself) */
@@ -46,8 +53,10 @@ export default function VenueMap({
   points,
   center,
   activeId,
+  covered,
   onHover,
   onSelect,
+  onBackgroundClick,
   fit = true,
   onUserMove,
   controls,
@@ -56,12 +65,15 @@ export default function VenueMap({
   className,
   children,
 }: Props) {
+  const picked = covered && points.find((p) => p.id === activeId);
   return (
     <div className={`relative h-full w-full ${loading ? "mb-map-loading" : ""} ${className ?? ""}`}>
-      <MapView center={HANOI} zoom={12} scrollWheelZoom className="h-full w-full" controls={controls} onLocate={onLocate}>
+      <MapView center={HANOI} zoom={12} scrollWheelZoom className="h-full w-full" controls={controls} onLocate={onLocate} focus={picked}>
         <BaseTiles />
         {fit && <FitView points={points} center={center} />}
         {onUserMove && <ReportUserMoves onMove={onUserMove} />}
+        {onBackgroundClick && <BackgroundClick onClick={onBackgroundClick} />}
+        {covered && <RevealActive point={picked} covered={covered} />}
         {center && (
           <>
             {center.radiusKm != null && (
@@ -130,10 +142,35 @@ function FitView({ points, center }: Pick<Props, "points" | "center">) {
   return null;
 }
 
+/** room around a revealed pin: half its label and the zoom buttons at the sides, its height above */
+const PIN_MARGIN = { side: 72, top: 72, bottom: 32 };
+
+/** Slides the map when a venue is picked and its pin would be under the panel; does nothing if the pin is in view. */
+function RevealActive({ point, covered }: { point?: MapPoint; covered: CoveredArea }) {
+  const map = useMap();
+  const { left = 0, bottomShare = 0 } = covered;
+  useEffect(() => {
+    if (!point) return;
+    map.fire("autopanstart"); // not a move by the user, see ReportUserMoves
+    map.panInside([point.lat, point.lng], {
+      paddingTopLeft: [left + PIN_MARGIN.side, PIN_MARGIN.top],
+      paddingBottomRight: [PIN_MARGIN.side, map.getSize().y * bottomShare + PIN_MARGIN.bottom],
+    });
+    // once per picked venue: the user may then move the map freely
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, point?.id, left, bottomShare]);
+  return null;
+}
+
+function BackgroundClick({ onClick }: { onClick: () => void }) {
+  useMapEvents({ click: onClick });
+  return null;
+}
+
 const round = (n: number) => Math.round(n * 1e5) / 1e5;
 
 /**
- * Reports the viewport after a pan or zoom by the user. Moves the map makes itself (fitting the results) are
+ * Reports the viewport after a pan or zoom by the user. Moves the map makes itself (fitting the results, revealing a pin) are
  * ignored: only a move that follows the user's own input (drag, wheel, buttons, keys) counts.
  */
 function ReportUserMoves({ onMove }: { onMove: (bounds: MapBounds) => void }) {
@@ -147,6 +184,9 @@ function ReportUserMoves({ onMove }: { onMove: (bounds: MapBounds) => void }) {
     let byUser = false;
     const mark = () => {
       byUser = true;
+    };
+    const unmark = () => {
+      byUser = false;
     };
     const end = () => {
       if (!byUser) return;
@@ -162,11 +202,13 @@ function ReportUserMoves({ onMove }: { onMove: (bounds: MapBounds) => void }) {
     el.addEventListener("pointerdown", mark);
     el.addEventListener("wheel", mark, { passive: true });
     el.addEventListener("keydown", mark);
+    map.on("autopanstart", unmark);
     map.on("moveend", end);
     return () => {
       el.removeEventListener("pointerdown", mark);
       el.removeEventListener("wheel", mark);
       el.removeEventListener("keydown", mark);
+      map.off("autopanstart", unmark);
       map.off("moveend", end);
     };
   }, [map]);

@@ -1,5 +1,8 @@
 package vn.musicbox.review.controller;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,7 +16,9 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Pattern;
+import vn.musicbox.review.dto.ProposalDtos.ApproveAllPreview;
 import vn.musicbox.review.dto.ProposalDtos.ApproveRequest;
+import vn.musicbox.review.dto.ProposalDtos.ApproveBatch;
 import vn.musicbox.review.dto.ProposalDtos.ProposalDetail;
 import vn.musicbox.review.dto.ProposalDtos.ProposalPage;
 import vn.musicbox.review.dto.ProposalDtos.RejectRequest;
@@ -73,11 +78,22 @@ public class AdminProposalController {
         return Bulk.run(req.ids(), proposals::label, id -> proposals.approveIfClean(actor, id));
     }
 
-    /** Same for every pending proposal of a type (all types when omitted), at most {@link #APPROVE_ALL_LIMIT} per call. */
+    /** Confirm exactly the candidates shown in the preview. No fresh queue selection on POST. */
     @PostMapping("/api/admin/proposals/approve-all")
-    public BulkResult approveAll(@RequestParam(required = false) @Pattern(regexp = "PRICE_LIST|EVENT|OPENING_HOURS|ADDRESS|MERGE") String type) {
+    public BulkResult approveAll(@Valid @RequestBody ApproveBatch batch,
+            @RequestParam(required = false) @Pattern(regexp = "PRICE_LIST|EVENT|OPENING_HOURS|ADDRESS|MERGE") String type) {
         long actor = CurrentUser.id();
-        return Bulk.run(proposals.pendingIds(type, APPROVE_ALL_LIMIT), proposals::label, id -> proposals.approveIfClean(actor, id));
+        Map<Long, String> items = new LinkedHashMap<>();
+        batch.items().forEach(item -> items.putIfAbsent(item.id(), item.fingerprint()));
+        return Bulk.run(items.keySet(), proposals::label,
+                id -> proposals.approvePreviewed(actor, id, type, items.get(id)));
+    }
+
+    /** What {@link #approveAll} would do, for the confirmation dialog; changes nothing. */
+    @GetMapping("/api/admin/proposals/approve-all/preview")
+    public ApproveAllPreview previewApproveAll(
+            @RequestParam(required = false) @Pattern(regexp = "PRICE_LIST|EVENT|OPENING_HOURS|ADDRESS|MERGE") String type) {
+        return proposals.previewApproval(type, APPROVE_ALL_LIMIT);
     }
 
     @PostMapping("/api/admin/proposals/bulk-reject")

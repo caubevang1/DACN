@@ -12,6 +12,8 @@ type Props = {
   cancelLabel?: string;
   destructive?: boolean;
   pending?: boolean;
+  /** nothing to confirm (yet) */
+  disabled?: boolean;
   onConfirm: () => void;
   /** extra content between the text and the buttons (a reason field, a summary) */
   children?: React.ReactNode;
@@ -27,6 +29,7 @@ export function ConfirmDialog({
   cancelLabel = "Quay lại",
   destructive,
   pending,
+  disabled,
   onConfirm,
   children,
 }: Props) {
@@ -43,7 +46,7 @@ export function ConfirmDialog({
           <Button variant="link" disabled={pending} onClick={() => onOpenChange(false)}>
             {cancelLabel}
           </Button>
-          <Button variant={destructive ? "destructive" : "default"} loading={pending} onClick={onConfirm}>
+          <Button variant={destructive ? "destructive" : "default"} loading={pending} disabled={disabled} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </>

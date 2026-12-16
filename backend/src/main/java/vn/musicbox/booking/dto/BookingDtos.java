@@ -91,7 +91,9 @@ public final class BookingDtos {
             @Max(value = 1440, message = "Tối đa 24 giờ") Integer minutes,
             @NotNull(message = "Vui lòng chọn loại") @Pattern(regexp = "WALK_IN|BLOCK", message = "Loại không hợp lệ")
             String kind,
-            @Pattern(regexp = AuthDtos.PHONE_REGEX, message = "Số điện thoại không hợp lệ") String contactPhone) {
+            @Pattern(regexp = AuthDtos.PHONE_REGEX, message = "Số điện thoại không hợp lệ") String contactPhone,
+            /* walk-ins only: shown as the customer's name on the owner's schedule */
+            @Size(max = 100, message = "Tên khách tối đa 100 ký tự") String contactName) {
     }
 
     public record ExtendForm(

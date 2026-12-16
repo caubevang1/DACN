@@ -117,7 +117,9 @@ public class BookingService {
             }
             List<Room> rooms = repo.rooms(venue.id());
             List<Hours> hours = repo.hours(venue.id());
-            ActiveRules rules = repo.activeRules(venue.id()).orElseThrow(BookingService::noPriceList);
+            LocalDate firstDay = items.stream().map(item -> local(item.start()).toLocalDate())
+                    .min(Comparator.naturalOrder()).orElseThrow();
+            ActiveRules rules = repo.activeRules(venue.id(), firstDay).orElseThrow(BookingService::noPriceList);
             boolean several = items.size() > 1;
 
             List<Planned> planned = new ArrayList<>();
@@ -168,8 +170,8 @@ public class BookingService {
             for (Planned p : planned) {
                 lifecycle.expireOverdue(now, p.room().id());
                 long id = insert(new NewBooking(p.room().id(), userId, "ONLINE", p.start(), p.end(), "PENDING",
-                        now.plus(BookingLifecycle.HOLD), p.quote().total(), detail(p.quote()), rules.priceListId(),
-                        phone, now, requestId, form.partySize()), several ? p.room().name() : null);
+                        now.plus(BookingLifecycle.HOLD), p.quote().total(), detail(p.quote()), p.quote().lines().getFirst().listId(),
+                        phone, null, now, requestId, form.partySize()), several ? p.room().name() : null);
                 created.add(repo.find(id).orElseThrow());
             }
             lifecycle.created(created);
@@ -258,6 +260,18 @@ public class BookingService {
         });
     }
 
+    /** The schedule also allows the owner to decide a single room of a multi-room request. */
+    public BookingView decideRoom(long ownerId, long venueId, long id, boolean accept) {
+        return ownerChange(ownerId, venueId, id, accept ? "BOOKING_CONFIRMED" : "BOOKING_REJECTED", before -> {
+            requirePending(before, now());
+            repo.setStatus(id, accept ? "CONFIRMED" : "CANCELLED", accept ? null : "OWNER_REJECTED");
+            BookingRow after = repo.find(id).orElseThrow();
+            if (accept) lifecycle.confirmed(List.of(after));
+            else lifecycle.rejected(List.of(after));
+            return after;
+        });
+    }
+
     /** Confirms every room still pending in the request of booking {@code id}; the customer gets one notice. */
     public List<BookingView> confirmRequest(long ownerId, long venueId, long id) {
         return requestChange(ownerId, venueId, id, "BOOKING_CONFIRMED", "CONFIRMED", null, lifecycle::confirmed);
@@ -321,15 +335,17 @@ public class BookingService {
                 throw ApiException.badRequest("START_IN_PAST", "Giờ bắt đầu đã qua");
             }
             checkOpen(venue, span);
-            Quote quote = "WALK_IN".equals(form.kind()) ? priceIfKnown(venueId, room, span) : null;
-            Long listId = quote != null ? repo.activeRules(venueId).map(ActiveRules::priceListId).orElse(null) : null;
+            boolean walkIn = "WALK_IN".equals(form.kind());
+            Quote quote = walkIn ? priceIfKnown(venueId, room, span) : null;
+            Long listId = quote != null ? quote.lines().getFirst().listId() : null;
+            String name = walkIn && form.contactName() != null && !form.contactName().isBlank() ? form.contactName().strip() : null;
 
             lifecycle.expireOverdue(now, room.id());
             long id = insert(new NewBooking(room.id(), null, form.kind(), form.start(), span.end(), "CONFIRMED", null,
                     quote != null ? quote.total() : null, quote != null ? detail(quote) : null, listId,
-                    form.contactPhone(), now, null, null), null);
+                    walkIn ? form.contactPhone() : null, name, now, null, null), null);
             BookingRow created = repo.find(id).orElseThrow();
-            audit.record(ownerId, "WALK_IN".equals(form.kind()) ? "BOOKING_WALK_IN" : "BOOKING_BLOCK", "booking", id,
+            audit.record(ownerId, walkIn ? "BOOKING_WALK_IN" : "BOOKING_BLOCK", "booking", id,
                     null, Map.of("room", room.name(), "start", form.start().toString(), "minutes", form.minutes()));
             return created;
         });
@@ -344,22 +360,29 @@ public class BookingService {
                 throw ApiException.conflict("CANNOT_EXTEND", "Chỉ gia hạn được đơn đang chờ hoặc đã xác nhận");
             }
             VenueHead venue = repo.venueById(venueId).orElseThrow();
-            OffsetDateTime end = b.end().plusMinutes(form.minutes());
-            Span span = span(b.start(), (int) Duration.between(b.start(), end).toMinutes());
-            checkOpen(venue, span);
-            Room room = repo.room(venueId, b.roomId()).orElse(null);
-            Quote quote = null;
-            if ("ONLINE".equals(b.kind())) {
-                ActiveRules rules = repo.activeRules(venueId).orElseThrow(BookingService::noPriceList);
-                quote = BookingPricer.quote(room == null ? List.of()
-                        : rules.byRoomType().getOrDefault(room.roomTypeId(), List.of()), span.from(), span.to());
-            } else if ("WALK_IN".equals(b.kind()) && room != null) {
-                quote = priceIfKnown(venueId, room, span);
+            Span extra = span(b.end(), form.minutes());
+            checkOpen(venue, extra);
+            Integer total = b.priceTotal();
+            String lines = b.priceDetail();
+            // An unpriced walk-in or a block stays unpriced. Never recalculate the original charge.
+            if (!"BLOCK".equals(b.kind()) && total != null) {
+                Room room = repo.room(venueId, b.roomId()).orElseThrow(BookingService::notFound);
+                ActiveRules rules = repo.activeRules(venueId, extra.from().toLocalDate())
+                        .orElseThrow(BookingService::noPriceList);
+                Quote quote = BookingPricer.quote(rules.byRoomType().getOrDefault(room.roomTypeId(), List.of()),
+                        extra.from(), extra.to());
+                if (quote.total() > Integer.MAX_VALUE - total) {
+                    throw ApiException.badRequest("PRICE_TOO_HIGH", "Tổng tiền vượt mức hỗ trợ");
+                }
+                total += quote.total();
+                var combined = json.createArrayNode();
+                if (lines != null) json.readTree(lines).forEach(combined::add);
+                json.readTree(detail(quote)).forEach(combined::add);
+                lines = json.writeValueAsString(combined);
             }
             lifecycle.expireOverdue(now, b.roomId());
             try {
-                repo.extend(id, end, quote != null ? quote.total() : null, quote != null ? detail(quote) : null,
-                        quote != null ? repo.activeRules(venueId).map(ActiveRules::priceListId).orElse(null) : null);
+                repo.extend(id, extra.end(), total, lines);
             } catch (DataIntegrityViolationException | PessimisticLockingFailureException e) {
                 throw translate(e, null);
             }
@@ -431,7 +454,7 @@ public class BookingService {
     }
 
     private Quote priceIfKnown(long venueId, Room room, Span span) {
-        List<Rule> rules = repo.activeRules(venueId).map(r -> r.byRoomType().get(room.roomTypeId())).orElse(null);
+        List<Rule> rules = repo.activeRules(venueId, span.from().toLocalDate()).map(r -> r.byRoomType().get(room.roomTypeId())).orElse(null);
         if (rules == null) {
             return null;
         }
@@ -487,7 +510,7 @@ public class BookingService {
     private AvailabilityView grid(VenueHead venue, LocalDate date, LocalDateTime cutoff, boolean online) {
         List<Hours> hours = repo.hours(venue.id());
         List<Room> rooms = repo.rooms(venue.id());
-        ActiveRules rules = repo.activeRules(venue.id()).orElse(null);
+        ActiveRules rules = repo.activeRules(venue.id(), date).orElse(null);
         Range range = range(hours, date);
         List<Hold> holds = repo.holding(venue.id(), range.from(), range.to(), now()).stream()
                 .map(b -> new Hold(b.roomId(), local(b.start()), local(b.end()))).toList();
@@ -521,6 +544,7 @@ public class BookingService {
             m.put("to", l.to().format(HHMM));
             m.put("price_per_hour", l.pricePerHour());
             m.put("amount", l.amount());
+            m.put("price_list_id", l.listId());
             lines.add(m);
         }
         return json.writeValueAsString(lines);

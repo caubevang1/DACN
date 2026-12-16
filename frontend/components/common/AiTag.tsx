@@ -1,15 +1,16 @@
+import { Bot } from "lucide-react";
 import { cn } from "@/lib/utils";
 
-/** Small "nhờ AI" mark next to what the assistant understood or filled in. */
+/** Small robot mark ("nhờ AI") next to what the assistant understood or filled in. */
 export function AiTag({ className }: { className?: string }) {
   return (
     <span
-      className={cn(
-        "inline-flex items-center rounded-[6px] bg-accent px-1.5 py-0.5 text-[11px] leading-4 font-semibold tracking-[.02em] text-accent-foreground",
-        className,
-      )}
+      role="img"
+      aria-label="nhờ AI"
+      title="nhờ AI"
+      className={cn("inline-flex items-center rounded-[6px] bg-accent px-1 py-0.5 text-accent-foreground", className)}
     >
-      nhờ AI
+      <Bot className="size-3.5" aria-hidden />
     </span>
   );
 }

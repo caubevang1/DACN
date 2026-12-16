@@ -1,10 +1,10 @@
 "use client";
 
-import { CalendarX, ChevronLeft, ChevronRight, Lock, MousePointerClick, UserCheck } from "lucide-react";
+import { CalendarX, MousePointerClick, UserCheck } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { DatePicker } from "@/components/common/DatePicker";
+import { DayNav } from "@/components/common/DayNav";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Notice } from "@/components/common/Notice";
 import { Button } from "@/components/ui/button";
@@ -13,16 +13,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
+import { roomSizes } from "@/lib/booking/sizes";
 import { durationLabel, selectionMinutes, slotStart, type SlotSelection } from "@/lib/booking/slots";
 import type { Booking, Schedule } from "@/lib/types/booking";
-import { addDays, hanoiToday } from "@/lib/types/booking";
+import { hanoiToday } from "@/lib/types/booking";
 import { formatTime } from "@/lib/types/pipeline";
-import { weekdayLong } from "@/lib/venue/format";
 import ScheduleBoard, { BoardLegend, who } from "./ScheduleBoard";
 import { BookingDetail, ManualForm } from "./ScheduleSide";
 import { OWNER_VENUES_CHANGED } from "./useOwnedVenues";
-
-const weekdayOf = (day: string) => new Date(`${day}T00:00:00Z`).getUTCDay() || 7;
 
 /**
  * Owner's day: the timeline of every room, bookings waiting for confirmation, walk-ins and blocked slots
@@ -71,6 +69,7 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
 
   const schedule = data?.day === day ? data.schedule : null;
   const grid = schedule?.grid;
+  const sizes = roomSizes(grid?.rooms ?? []);
   const opened = schedule?.bookings.find((b) => b.id === openedId) ?? null;
   const waiting = (schedule?.bookings ?? []).filter((b) => b.status === "PENDING" && b.expiresAt != null && Date.parse(b.expiresAt) > now);
   // rooms booked in the same request as the opened booking, still waiting
@@ -108,8 +107,8 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
     setSelection(null);
   }
 
-  function startManual(k: "WALK_IN" | "BLOCK") {
-    setKind(k);
+  function startWalkIn() {
+    setKind("WALK_IN");
     if (!selection) toast.info("Kéo trên vùng trống của một phòng để chọn khung giờ.");
   }
 
@@ -134,7 +133,7 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
       onKind={setKind}
       busy={busy}
       onClear={() => setSelection(null)}
-      onSubmit={(phone) =>
+      onSubmit={({ name, phone }) =>
         void act(
           "bookings",
           {
@@ -142,6 +141,7 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
             start: new Date(slotStart(grid, selection.from)).toISOString(),
             minutes: selectionMinutes(selection),
             kind,
+            contactName: kind === "WALK_IN" ? name || null : null,
             contactPhone: kind === "WALK_IN" ? phone || null : null,
           },
           kind === "BLOCK" ? "Đã khóa khung giờ." : "Đã ghi nhận khách tại quán.",
@@ -151,45 +151,15 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
   ) : null;
   const sideTitle = opened ? "Chi tiết đơn" : "Thêm vào lịch";
 
-  const [, month, date] = day.split("-").map(Number);
-
   return (
     <div className="flex gap-8 xl:items-start">
       <div className="flex min-w-0 flex-1 flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="icon" className="size-10 rounded-full" onClick={() => goTo(addDays(day, -1))} aria-label="Ngày trước">
-              <ChevronLeft aria-hidden />
-            </Button>
-            <h1 className="text-[22px] leading-8 font-semibold tracking-[-0.01em] tabular-nums md:text-[26px]">
-              {weekdayLong(weekdayOf(day))}, {date} tháng {month}
-            </h1>
-            <Button variant="outline" size="icon" className="size-10 rounded-full" onClick={() => goTo(addDays(day, 1))} aria-label="Ngày sau">
-              <ChevronRight aria-hidden />
-            </Button>
-            <DatePicker
-              value={day}
-              onChange={(d) => d && goTo(d)}
-              format={() => "Chọn ngày"}
-              className="ml-1 h-9 w-auto gap-2 rounded-full text-sm"
-              aria-label="Chọn ngày"
-            />
-            {day !== today && (
-              <Button variant="outline" className="h-9 rounded-full" onClick={() => goTo(today)}>
-                Hôm nay
-              </Button>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" className="rounded-full" onClick={() => startManual("BLOCK")}>
-              <Lock aria-hidden />
-              Khóa khung giờ
-            </Button>
-            <Button variant="tool" onClick={() => startManual("WALK_IN")}>
-              <UserCheck aria-hidden />
-              Ghi nhận khách
-            </Button>
-          </div>
+          <DayNav day={day} today={today} onChange={goTo} />
+          <Button variant="tool" onClick={startWalkIn}>
+            <UserCheck aria-hidden />
+            Ghi nhận khách
+          </Button>
         </div>
 
         {error && <Notice tone="danger">{error}</Notice>}
@@ -225,21 +195,22 @@ export default function OwnerSchedule({ params }: { params: Promise<{ id: string
           />
         )}
         {grid && grid.open && grid.rooms.length > 0 && schedule && (
-          <div className="rounded-card border border-border-soft bg-card px-5 pt-3 pb-4">
+          <section className="flex flex-col gap-5 rounded-card border border-border-soft bg-card p-6 max-md:gap-3 max-md:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <h2 className="text-base font-semibold">Lịch các phòng</h2>
+              <span className="text-sm text-text-secondary max-md:text-xs">Kéo trên vùng trống để chọn giờ · cuộn ngang để xem thêm</span>
+            </div>
             <ScheduleBoard
               grid={grid}
+              sizes={sizes}
               bookings={schedule.bookings}
               selection={selection}
               onSelect={select}
               openedId={openedId}
               onOpen={open}
-              now={day === today ? now : 0}
             />
-            <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-divider pt-3.5">
-              <BoardLegend />
-              <span className="text-xs text-text-secondary xl:ml-auto">Kéo trên vùng trống để chọn giờ · cuộn ngang để xem thêm</span>
-            </div>
-          </div>
+            <BoardLegend sizes={sizes} />
+          </section>
         )}
       </div>
 

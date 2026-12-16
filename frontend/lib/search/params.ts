@@ -34,6 +34,7 @@ export type Draft = {
   date: string;
   from: string;
   to: string;
+  availableOnly: boolean;
   overnight: boolean;
   /** chain slug, from a link; the panel can only clear it */
   chain: string;
@@ -41,7 +42,7 @@ export type Draft = {
 };
 
 /** URL keys a draft owns. */
-const DRAFT_KEYS = ["ward", "people", "minPrice", "maxPrice", "date", "from", "to", "overnight", "chain", "sort"] as const;
+const DRAFT_KEYS = ["ward", "people", "minPrice", "maxPrice", "date", "from", "to", "availableOnly", "overnight", "chain", "sort"] as const;
 
 const k = (v: string | null) => (v ? String(Number(v) / 1000) : "");
 
@@ -55,6 +56,7 @@ export function draftFromParams(p: URLSearchParams): Draft {
     date: p.get("date") ?? "",
     from: p.get("from") ?? "",
     to: p.get("to") ?? "",
+    availableOnly: p.get("availableOnly") !== "false",
     overnight: p.get("overnight") === "true",
     chain: p.get("chain") ?? "",
     sort: (p.get("sort") ?? "") as Sort,
@@ -72,6 +74,7 @@ export function paramsFromDraft(base: URLSearchParams, d: Draft): URLSearchParam
   if (d.from && d.to) {
     next.set("from", d.from);
     next.set("to", d.to);
+    if (!d.availableOnly) next.set("availableOnly", "false");
     if (d.date) next.set("date", d.date);
   }
   if (d.overnight) next.set("overnight", "true");
@@ -88,6 +91,7 @@ export const EMPTY_DRAFT: Draft = {
   date: "",
   from: "",
   to: "",
+  availableOnly: true,
   overnight: false,
   chain: "",
   sort: "",
@@ -137,7 +141,7 @@ export function filterChips(p: URLSearchParams): FilterChipInfo[] {
   const to = p.get("to");
   if (from && to) {
     const date = p.get("date");
-    chips.push({ label: `${date ? `${dateLabel(date)} ` : ""}${from}–${to}`, keys: ["date", "from", "to"] });
+    chips.push({ label: `${date ? `${dateLabel(date)} ` : ""}${from}–${to}`, keys: ["date", "from", "to", "availableOnly"] });
   }
   if (p.get("openNow") === "true") chips.push({ label: "Đang mở cửa", keys: ["openNow"] });
   if (p.get("promotion") === "true") chips.push({ label: "Có ưu đãi", keys: ["promotion"] });
@@ -172,7 +176,12 @@ export function resultPhrase(p: URLSearchParams): string {
   const people = p.get("people");
   const from = p.get("from");
   const to = p.get("to");
-  if (people || (from && to)) parts.push(people ? `còn phòng cho ${people} người` : "còn phòng");
+  if (from && to && p.get("availableOnly") !== "false") {
+    parts.push(people ? `còn phòng cho ${people} người` : "còn phòng");
+  } else {
+    if (people) parts.push(`có phòng cho ${people} người`);
+    if (from && to) parts.push("mở cửa");
+  }
   if (from && to) {
     const date = p.get("date");
     parts.push(`${date && date !== hanoiToday() ? dateLabel(date).toLowerCase() : "hôm nay"} ${from}–${to}`);

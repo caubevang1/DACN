@@ -80,7 +80,7 @@ class PipelineWorkerTests {
         llm.reset();
         geocoder.queries.clear();
         geocoder.answer = q -> Optional.empty();
-        clock.set(LocalDateTime.of(2026, 12, 10, 10, 0));
+        clock.set(LocalDateTime.of(2026, 12, 16, 10, 0));
         lici = owner.sql("SELECT id FROM venues WHERE slug = 'lici-music-box'").query(Long.class).single();
     }
 
@@ -95,11 +95,11 @@ class PipelineWorkerTests {
     void priceImageBecomesOneProposalWithRuleWarnings() {
         long source = imageSource(lici, PNG);
         llm.priceList = venue -> {
-            assertThat(venue.roomTypes()).contains("S-Box (1–2 người)");
+            assertThat(venue.roomTypes()).contains("S (1–2 người)");
             return new PriceListResult(true, 0.9, "2026-12-15",
-                    List.of(new RoomTypeItem("s-box", null, null), new RoomTypeItem("Phòng VIP", 8, 12)),
-                    List.of(new RuleItem("S-Box", List.of(1, 2, 3, 4, 5), "09:00", "18:00", 30, null),
-                            new RuleItem("S-Box", List.of(5), "17:00", "23:00", 45000, false),
+                    List.of(new RoomTypeItem("s", null, null), new RoomTypeItem("Phòng VIP", 8, 12)),
+                    List.of(new RuleItem("S", List.of(1, 2, 3, 4, 5), "09:00", "18:00", 30, null),
+                            new RuleItem("S", List.of(5), "17:00", "23:00", 45000, false),
                             new RuleItem("Phòng VIP", List.of(6, 7), "10:00", "02:00", 150000, false)),
                     "Ngày lễ +20%");
         };
@@ -115,7 +115,7 @@ class PipelineWorkerTests {
         // 0.9 x 0.6 (rule problems) x 0.9 (guessed unit)
         assertThat(((Number) p.get("confidence")).doubleValue()).isCloseTo(0.49, org.assertj.core.data.Offset.offset(0.001));
         String content = (String) p.get("content");
-        assertThat(JsonPath.<String>read(content, "$.roomTypes[0].name")).isEqualTo("S-Box");   // existing room type name
+        assertThat(JsonPath.<String>read(content, "$.roomTypes[0].name")).isEqualTo("S");   // existing room type name
         assertThat(JsonPath.<List<Integer>>read(content, "$.rules[?(@.start == '09:00')].pricePerHour"))
                 .containsExactly(30000);
         assertThat(JsonPath.<List<Boolean>>read(content, "$.rules[?(@.start == '09:00')].unitGuessed"))
@@ -207,10 +207,10 @@ class PipelineWorkerTests {
 
     @Test
     void postWithPriceTableBecomesPriceProposal() {
-        long source = postSource(lici, "Bảng giá mới từ 1/1: S-Box 40K/giờ cả tuần", "2026-12-08T09:00:00+07:00");
+        long source = postSource(lici, "Bảng giá mới từ 1/1: phòng S 40K/giờ cả tuần", "2026-12-08T09:00:00+07:00");
         llm.post = (text, venue) -> new PostResult("PRICE_CHANGE", 0.85,
                 new PriceListResult(true, 0.85, "2027-01-01", List.of(),
-                        List.of(new RuleItem("S-Box", List.of(1, 2, 3, 4, 5, 6, 7), "09:00", "00:00", 40000, false)), null),
+                        List.of(new RuleItem("S", List.of(1, 2, 3, 4, 5, 6, 7), "09:00", "00:00", 40000, false)), null),
                 List.of(), null, "Đổi giá");
         run(JobTypes.READ_POST, source);
         Map<String, Object> p = proposalOf(source);

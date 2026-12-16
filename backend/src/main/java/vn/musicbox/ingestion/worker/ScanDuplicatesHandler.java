@@ -1,5 +1,7 @@
 package vn.musicbox.ingestion.worker;
 
+import java.time.Clock;
+import java.time.LocalDate;
 import java.util.List;
 
 import org.slf4j.Logger;
@@ -37,11 +39,13 @@ public class ScanDuplicatesHandler implements JobHandler {
     private final JdbcClient jdbc;
     private final PipelineRepository repo;
     private final LlmGateway llm;
+    private final Clock clock;
 
-    public ScanDuplicatesHandler(JdbcClient jdbc, PipelineRepository repo, LlmGateway llm) {
+    public ScanDuplicatesHandler(JdbcClient jdbc, PipelineRepository repo, LlmGateway llm, Clock clock) {
         this.jdbc = jdbc;
         this.repo = repo;
         this.llm = llm;
+        this.clock = clock;
     }
 
     @Override
@@ -138,7 +142,7 @@ public class ScanDuplicatesHandler implements JobHandler {
                            v.location, v.chain_id, c.name AS chain,
                            coalesce(v.address_norm, v.address_raw) AS address, v.ward, v.phone, v.data_version,
                            v.owner_id IS NOT NULL AS has_owner,
-                           EXISTS (SELECT 1 FROM price_lists pl WHERE pl.venue_id = v.id AND pl.status = 'ACTIVE') AS has_price,
+                           price_list_on(v.id, :today) IS NOT NULL AS has_price,
                            nullif(regexp_replace(regexp_replace(coalesce(v.phone, ''), '\\D', '', 'g'), '^84', '0'), '') AS phone_norm
                     FROM venues v LEFT JOIN chains c ON c.id = v.chain_id
                     WHERE v.status = 'ACTIVE')
@@ -158,7 +162,7 @@ public class ScanDuplicatesHandler implements JobHandler {
                    OR a.phone_norm = b.phone_norm
                 ORDER BY a.id, b.id
                 """)
-                .param("near", NEAR_METERS)
+                .param("today", LocalDate.now(clock)).param("near", NEAR_METERS)
                 .query((rs, i) -> new Pair(
                         new Side(rs.getLong("a_id"), rs.getString("a_slug"), rs.getString("a_name"),
                                 rs.getString("a_address"), rs.getString("a_ward"), rs.getString("a_phone"),

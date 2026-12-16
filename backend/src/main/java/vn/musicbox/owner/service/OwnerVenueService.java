@@ -93,7 +93,8 @@ public class OwnerVenueService {
             return new OwnerVenueData(head.id(), head.slug(), head.name(), head.dataVersion(), head.onlineBooking(),
                     hours.list(venueId), repo.roomTypes(venueId), repo.rooms(venueId),
                     active.map(ActivePrice::draft).orElse(null), active.map(ActivePrice::origin).orElse(null),
-                    active.map(ActivePrice::confirmedAt).orElse(null), repo.awaitingCount(venueId));
+                    active.map(ActivePrice::confirmedAt).orElse(null), prices.scheduledDates(venueId),
+                    repo.awaitingCount(venueId));
         });
     }
 

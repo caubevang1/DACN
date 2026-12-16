@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +32,9 @@ import vn.musicbox.pricing.dto.PriceDraft;
 import vn.musicbox.pricing.repository.PriceReadRepository;
 import vn.musicbox.pricing.repository.PriceReadRepository.ActivePrice;
 import vn.musicbox.pricing.service.PriceRuleChecker;
+import vn.musicbox.ingestion.worker.Hashes;
+import vn.musicbox.review.dto.ProposalDtos.ApprovalItem;
+import vn.musicbox.review.dto.ProposalDtos.ApproveAllPreview;
 import vn.musicbox.review.dto.ProposalDtos.ApproveRequest;
 import vn.musicbox.review.dto.ProposalDtos.ProposalDetail;
 import vn.musicbox.review.dto.ProposalDtos.ProposalPage;
@@ -53,6 +58,8 @@ import vn.musicbox.shared.exception.ApiException;
 public class ProposalService {
 
     public static final int OWNER_PROTECTION_DAYS = 30;
+    /** Below this the admin is warned before approving in bulk; the queue shows green from here up. */
+    static final double LOW_CONFIDENCE = 0.85;
     private static final Set<String> OWNER_ORIGINS = Set.of("OWNER", "OWNER_CONFIRMED");
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
@@ -99,11 +106,11 @@ public class ProposalService {
             String guard = null;
             switch (p.type()) {
                 case "PRICE_LIST" -> {
-                    current = prices.activePrice(venue.id()).<JsonNode>map(a -> json.valueToTree(a.draft()))
-                            .orElse(NullNode.getInstance());
-                    problems = PriceRuleChecker.check(parse(p.content(), PriceDraft.class),
-                            prices.roomTypes(venue.id())).problems();
-                    guard = p.open() ? ownerGuard(venue, source) : null;
+                    PriceDraft draft = parse(p.content(), PriceDraft.class);
+                    var target = prices.priceForChange(venue.id(), draft.effectiveFrom());
+                    current = target.<JsonNode>map(a -> json.valueToTree(a.draft())).orElse(NullNode.getInstance());
+                    problems = PriceRuleChecker.check(draft, prices.roomTypes(venue.id())).problems();
+                    guard = p.open() ? ownerGuard(target, source) : null;
                 }
                 case "ADDRESS" -> {
                     Map<String, Object> m = new LinkedHashMap<>();
@@ -162,14 +169,15 @@ public class ProposalService {
             switch (p.type()) {
                 case "PRICE_LIST" -> {
                     SourceBrief source = source(p, venue);
-                    String guard = ownerGuard(venue, source);
+                    PriceDraft draft = parse(content, PriceDraft.class);
+                    String guard = ownerGuard(prices.priceForChange(venue.id(), draft.effectiveFrom()), source);
                     if (guard != null) {
                         repo.markReviewed(p.id(), "REJECTED", actorId, guard, now);
                         audit.record(actorId, "PROPOSAL_REJECTED", "proposal", p.id(), null,
                                 Map.of("type", p.type(), "auto", true, "note", guard));
                         return new Outcome(null, guard);
                     }
-                    createdId = applyPriceList(p, venue, source, parse(content, PriceDraft.class), after);
+                    createdId = applyPriceList(p, venue, source, draft, after);
                 }
                 case "EVENT" -> createdId = applyEvent(p, venue, parse(content, EventDraft.class), after);
                 case "OPENING_HOURS" -> {
@@ -200,7 +208,23 @@ public class ProposalService {
      * PROPOSAL_NEEDS_REVIEW says why (merge, stale, 30-day rule, price problems, warnings, uncertain address).
      */
     public ReviewResult approveIfClean(long actorId, long id) {
-        ProposalDetail d = detail(id);
+        return approvePreviewed(actorId, id, null, null);
+    }
+
+    public ReviewResult approvePreviewed(long actorId, long id, String type, String fingerprint) {
+        return tx.execute(s -> {
+            ProposalRecord p = lockOpen(id);
+            repo.venue(p.venueId(), true).orElseThrow(ProposalService::notFound);
+            ProposalDetail d = detail(id);
+            if ((type != null && !type.equals(d.type())) || (fingerprint != null
+                    && !fingerprint.equals(fingerprint(d, d.venue().dataVersion())))) {
+                throw ApiException.conflict("PREVIEW_CHANGED", "Đề xuất hoặc quán đã thay đổi, hãy xem lại trước khi duyệt");
+            }
+            return approveClean(actorId, id, d);
+        });
+    }
+
+    private ReviewResult approveClean(long actorId, long id, ProposalDetail d) {
         if (!"PENDING".equals(d.status())) {
             throw ApiException.conflict("PROPOSAL_ALREADY_REVIEWED", "AWAITING_OWNER".equals(d.status())
                     ? "Đang chờ chủ quán xác nhận" : "Đề xuất này đã được xử lý");
@@ -217,7 +241,11 @@ public class ProposalService {
         if ("MERGE".equals(d.type())) {
             return "Gộp quán khó hoàn tác, cần xem từng cặp";
         }
-        if (d.stale()) {
+        if ("MERGED".equals(d.venue().status())) {
+            return "Quán đã được gộp vào quán khác";
+        }
+        // an event is only added, so a venue changed in the meantime has nothing it could overwrite
+        if (d.stale() && !"EVENT".equals(d.type())) {
             return "Dữ liệu quán đã đổi sau khi tạo đề xuất";
         }
         if (d.guard() != null) {
@@ -247,9 +275,47 @@ public class ProposalService {
         return null;
     }
 
-    /** Pending proposals of a type (all types when null), highest confidence first. */
-    public List<Long> pendingIds(String type, int limit) {
-        return repo.pendingIds(type, limit);
+    private static String fingerprint(ProposalDetail d, int version) {
+        return Hashes.sha256(String.valueOf(d.id()), d.type(), String.valueOf(d.venue().id()),
+                String.valueOf(version), String.valueOf(d.baseVersion()), String.valueOf(d.confidence()),
+                String.valueOf(d.source()), d.content().toString());
+    }
+
+    public ApproveAllPreview previewApproval(String type, int limit) {
+        Map<Long, Integer> changes = new HashMap<>();
+        List<ApprovalItem> items = new ArrayList<>();
+        int low = 0;
+        int held = 0;
+        boolean more = false;
+        for (var candidate : repo.pendingCandidates(type)) {
+            if (candidate.held()) {
+                held++;
+                continue;
+            }
+            ProposalDetail d;
+            try {
+                d = detail(candidate.id());
+            } catch (ApiException e) {
+                held++;
+                continue;
+            }
+            int prior = changes.getOrDefault(d.venue().id(), 0);
+            if (!"PENDING".equals(d.status()) || (prior > 0 && !"EVENT".equals(d.type())) || needsReview(d) != null) {
+                held++;
+                continue;
+            }
+            if (items.size() == limit) {
+                more = true;
+                break;
+            }
+            // Each preceding approval of this venue bumps its version once.
+            items.add(new ApprovalItem(d.id(), fingerprint(d, d.venue().dataVersion() + prior)));
+            changes.put(d.venue().id(), prior + 1);
+            if (d.confidence() == null || d.confidence() < LOW_CONFIDENCE) {
+                low++;
+            }
+        }
+        return new ApproveAllPreview(items.size(), low, held, LOW_CONFIDENCE, items, more);
     }
 
     /** Venue name of a proposal, for bulk reports. */
@@ -324,8 +390,7 @@ public class ProposalService {
     // ------------------------------------------------------------------ 30-day rule
 
     /** Rejection reason under the 30-day rule, or null if overwriting is allowed. */
-    private String ownerGuard(VenueBrief venue, SourceBrief source) {
-        Optional<ActivePrice> current = prices.activePrice(venue.id());
+    private String ownerGuard(Optional<ActivePrice> current, SourceBrief source) {
         if (current.isEmpty() || !OWNER_ORIGINS.contains(current.get().origin())) {
             return null;
         }

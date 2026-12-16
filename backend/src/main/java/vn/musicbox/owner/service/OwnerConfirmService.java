@@ -84,8 +84,9 @@ public class OwnerConfirmService {
             boolean stale = p.baseVersion() != null && p.baseVersion() != venue.dataVersion();
             OffsetDateTime escalates = p.createdAt().plus(OwnerFollowUpHandler.ESCALATE_AFTER);
             if ("PRICE_LIST".equals(p.type())) {
-                PriceDraft current = prices.activePrice(venueId).map(ActivePrice::draft).orElse(null);
                 PriceDraft proposed = parse(p.content(), PriceDraft.class);
+                PriceDraft current = prices.priceForChange(venueId, proposed.effectiveFrom())
+                        .map(ActivePrice::draft).orElse(null);
                 return new ConfirmDetail(p.id(), p.type(), p.status(), venueId, venue.name(), venue.dataVersion(), stale,
                         p.createdAt(), escalates, source, PriceDiff.lines(current, proposed), current, proposed, null,
                         null, null, writer.problems(venueId, proposed));
@@ -119,8 +120,9 @@ public class OwnerConfirmService {
             int total;
 
             if ("PRICE_LIST".equals(p.type())) {
-                PriceDraft current = prices.activePrice(venueId).map(ActivePrice::draft).orElse(null);
                 PriceDraft proposed = parse(p.content(), PriceDraft.class);
+                PriceDraft current = prices.priceForChange(venueId, proposed.effectiveFrom())
+                        .map(ActivePrice::draft).orElse(null);
                 List<Line> lines = PriceDiff.lines(current, proposed);
                 Map<String, Decision> decisions = new LinkedHashMap<>();
                 if (req.decisions() != null) {

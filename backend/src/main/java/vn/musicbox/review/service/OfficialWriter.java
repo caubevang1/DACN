@@ -1,5 +1,6 @@
 package vn.musicbox.review.service;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -30,11 +31,13 @@ public class OfficialWriter {
 
     public static final Set<String> EVENT_TYPES = Set.of("PROMOTION", "TEMP_CLOSED", "HOURS_CHANGE", "OPENING", "OTHER");
 
+    private final Clock clock;
     private final ProposalRepository repo;
     private final PriceReadRepository prices;
     private final OpeningHoursRepository hours;
 
-    public OfficialWriter(ProposalRepository repo, PriceReadRepository prices, OpeningHoursRepository hours) {
+    public OfficialWriter(Clock clock, ProposalRepository repo, PriceReadRepository prices, OpeningHoursRepository hours) {
+        this.clock = clock;
         this.repo = repo;
         this.prices = prices;
         this.hours = hours;
@@ -58,9 +61,11 @@ public class OfficialWriter {
         }
         PriceDraft d = checked.draft();
         Map<String, Long> typeIds = repo.upsertRoomTypes(venueId, d.roomTypes());
-        Optional<Long> old = repo.supersedeActive(venueId);
+        LocalDate today = LocalDate.now(clock);
         LocalDate effective = d.effectiveFrom() != null ? d.effectiveFrom() : confirmedAt;
-        long listId = repo.insertPriceList(venueId, sourceId, origin, effective, confirmedAt);
+        boolean scheduled = effective.isAfter(today);
+        Optional<Long> old = repo.retirePrices(venueId, today, scheduled ? effective : null);
+        long listId = repo.insertPriceList(venueId, sourceId, origin, effective, confirmedAt, scheduled);
         for (RuleDraft r : d.rules()) {
             repo.insertRule(listId, typeIds.get(PriceRuleChecker.key(r.roomType())), r.days(),
                     PriceRuleChecker.parseTime(r.start()), PriceRuleChecker.parseTime(r.end()), r.pricePerHour(),

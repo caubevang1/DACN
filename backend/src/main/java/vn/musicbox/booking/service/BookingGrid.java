@@ -109,7 +109,7 @@ public final class BookingGrid {
                 List<String> halves = new ArrayList<>(2);
                 List<Integer> prices = new ArrayList<>(2);
                 for (LocalDateTime start : List.of(c, c.plusMinutes(30))) {
-                    Integer price = BookingPricer.ruleAt(rules, start).map(Rule::pricePerHour).orElse(null);
+                    Integer price = BookingPricer.halfRate(rules, start);
                     String status = half(start, windows, roomHolds, cutoff);
                     halves.add(pricedOnly && price == null && FREE.equals(status) ? CLOSED : status);
                     prices.add(price);

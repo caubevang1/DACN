@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,11 +33,14 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.jayway.jsonpath.JsonPath;
 
 import vn.musicbox.ApiIntegrationTest;
 import vn.musicbox.MutableClock;
+import vn.musicbox.pricing.dto.PriceDraft;
+import vn.musicbox.review.service.OfficialWriter;
 
 /** Availability, booking, owner actions, Web Push subscriptions and Telegram link codes (API server). */
 @ApiIntegrationTest
@@ -53,6 +57,12 @@ class BookingApiTests {
 
     @Autowired
     MutableClock clock;
+
+    @Autowired
+    OfficialWriter writer;
+
+    @Autowired
+    TransactionTemplate tx;
 
     private final List<Long> venues = new ArrayList<>();
     private final List<Long> users = new ArrayList<>();
@@ -448,16 +458,20 @@ class BookingApiTests {
     @Test
     void walkInsAndBlocksHoldTheRoomAndExtensionsCannotOverlap() throws Exception {
         String walkIn = mvc.perform(as(owner, json(post(ownerPath("bookings")), """
-                {"roomId": %d, "start": "%sT19:00:00+07:00", "minutes": 120, "kind": "WALK_IN"}"""
+                {"roomId": %d, "start": "%sT19:00:00+07:00", "minutes": 120, "kind": "WALK_IN",
+                 "contactName": "  Anh Minh ", "contactPhone": "0912000111"}"""
                 .formatted(venue.room1, DAY))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("CONFIRMED"))
                 .andExpect(jsonPath("$.priceTotal").value(100000))
+                .andExpect(jsonPath("$.customerName").value("Anh Minh"))
+                .andExpect(jsonPath("$.contactPhone").value("0912000111"))
                 .andReturn().getResponse().getContentAsString();
         mvc.perform(as(owner, json(post(ownerPath("bookings")), """
-                {"roomId": %d, "start": "%sT12:00:00+07:00", "minutes": 60, "kind": "BLOCK"}"""
+                {"roomId": %d, "start": "%sT12:00:00+07:00", "minutes": 60, "kind": "BLOCK", "contactName": "Bỏ qua"}"""
                 .formatted(venue.room1, DAY))))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceTotal").value(nullValue()));
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priceTotal").value(nullValue()))
+                .andExpect(jsonPath("$.customerName").value(nullValue()));
 
         User customer = user("0912345678");
         expectCode(book(customer, venue.room1, DAY + "T20:00:00+07:00", 60), 409, "SLOT_TAKEN");
@@ -473,6 +487,85 @@ class BookingApiTests {
         assertThat((String) lastNotification(customer.id).get("content")).contains("gia hạn");
         expectCode(mvc.perform(as(owner, json(post(ownerPath("bookings/" + online + "/extend")),
                 "{\"minutes\": 240}"))), 400, "OUTSIDE_OPENING_HOURS");
+    }
+
+    @Test
+    void ownerCanDecideEachRoomSeparately() throws Exception {
+        User buyer = user("0912345678");
+        String body = bookRooms(buyer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room2, DAY + "T19:00:00+07:00", 60)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        long first = ((Number) JsonPath.read(body, "$[0].id")).longValue();
+        long second = ((Number) JsonPath.read(body, "$[1].id")).longValue();
+        mvc.perform(as(owner, post(ownerPath("bookings/" + first + "/confirm"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONFIRMED"));
+        assertThat(jdbc.sql("SELECT status FROM bookings WHERE id = ?").param(second)
+                .query(String.class).single()).isEqualTo("PENDING");
+        mvc.perform(as(owner, post(ownerPath("bookings/" + second + "/reject"))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.cancelReason").value("OWNER_REJECTED"));
+        expectCode(mvc.perform(as(owner, post(ownerPath("bookings/" + first + "/reject")))), 409, "NOT_PENDING");
+    }
+
+    private void publish(int day, int rate) {
+        var draft = new PriceDraft(LocalDate.of(2026, 12, day),
+                List.of(new PriceDraft.RoomTypeDraft("Couple box", 2, 4)),
+                List.of(new PriceDraft.RuleDraft("Couple box",
+                        List.of(1, 2, 3, 4, 5, 6, 7), "09:00", "02:00", rate, false)), null, null);
+        tx.execute(s -> writer.publishPriceList(venue.id, null, "OWNER", draft, LocalDate.parse(DAY)));
+    }
+
+    @Test
+    void extensionRetainsOriginalLinesAndTariffId() throws Exception {
+        User buyer = user("0912345678");
+        long id = bookedId(book(buyer, venue.room1, DAY + "T19:00:00+07:00", 60));
+        publish(10, 80000);
+        mvc.perform(as(owner, json(post(ownerPath("bookings/" + id + "/extend")), "{\"minutes\":60}")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.priceTotal").value(130000))
+                .andExpect(jsonPath("$.priceDetail[0].amount").value(50000))
+                .andExpect(jsonPath("$.priceDetail[1].amount").value(80000));
+        assertThat(jdbc.sql("""
+                SELECT price_list_id = (price_detail->0->>'price_list_id')::bigint
+                   AND price_list_id <> (price_detail->1->>'price_list_id')::bigint
+                FROM bookings WHERE id = ?
+                """).param(id).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void scheduledListChangesAtMidnightForPricesSearchAndGrid() throws Exception {
+        publish(11, 90000);
+        publish(11, 80000);
+        mvc.perform(get("/api/venues/" + venue.slug)).andExpect(jsonPath("$.priceList.effectiveFrom").value("2026-10-01"));
+        mvc.perform(get("/api/venues/" + venue.slug + "/availability?date=" + DAY))
+                .andExpect(jsonPath("$.rooms[0].cells[14].prices[0]").value(50000))
+                .andExpect(jsonPath("$.rooms[0].cells[15].prices[0]").value(80000));
+        assertThat(matches("23:00", "01:00", 60000)).isFalse();
+        assertThat(matches("23:00", "01:00", 80000)).isTrue();
+        book(user("0912345678"), venue.room1, DAY + "T23:00:00+07:00", 120)
+                .andExpect(status().isCreated()).andExpect(jsonPath("$[0].priceTotal").value(130000));
+        clock.set(LocalDateTime.of(2026, 12, 11, 0, 0));
+        mvc.perform(get("/api/venues/" + venue.slug)).andExpect(jsonPath("$.priceList.effectiveFrom").value("2026-12-11"));
+    }
+
+    private boolean matches(String from, String to, int price) throws Exception {
+        return mvc.perform(get("/api/venues?date=" + DAY + "&from=" + from + "&to=" + to
+                        + "&people=2&size=200&maxPrice=" + price))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString().contains(venue.slug);
+    }
+
+    @Test
+    void searchRequiresOneAvailableRoomForEntireWindowAndIgnoresExpiredHolds() throws Exception {
+        assertThat(matches("19:00", "19:30", 50000)).isFalse();
+        assertThat(matches("17:00", "19:00", 40000)).isFalse();
+        assertThat(matches("19:00", "21:00", 50000)).isTrue();
+        User buyer = user("0912345678");
+        bookRooms(buyer, item(venue.room1, DAY + "T19:00:00+07:00", 60),
+                item(venue.room2, DAY + "T20:00:00+07:00", 60)).andExpect(status().isCreated());
+        assertThat(matches("19:00", "21:00", 50000)).isFalse();
+        assertThat(matches("19:00", "20:00", 50000)).isTrue();
+        assertThat(matches("20:00", "21:00", 50000)).isTrue();
+        clock.set(LocalDateTime.of(2026, 12, 10, 10, 15));
+        assertThat(matches("19:00", "21:00", 50000)).isTrue();
     }
 
     // ---------------------------------------------------------------- channels

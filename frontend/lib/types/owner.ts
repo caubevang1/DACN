@@ -87,6 +87,7 @@ export type OwnerVenueData = {
   priceList: PriceDraft | null;
   priceOrigin: string | null;
   priceConfirmedAt: string | null;
+  scheduledPriceDates: string[];
   awaitingConfirmation: number;
 };
 

@@ -7,12 +7,14 @@ import { toast } from "sonner";
 import PasswordField from "@/components/auth/PasswordField";
 import { Notice } from "@/components/common/Notice";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { ApiError, apiRequest } from "@/lib/api/client";
 
 /** Sets a new password from the emailed link (?token=…); every device is signed out afterwards. */
 export default function ResetPasswordForm() {
   const token = useSearchParams().get("token") ?? "";
   const router = useRouter();
+  const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -88,7 +90,7 @@ export default function ResetPasswordForm() {
           {error}
         </Notice>
       )}
-      <Button type="submit" size="lg" className="w-full" loading={pending}>
+      <Button type="submit" size="lg" className="w-full" disabled={!hydrated} loading={pending}>
         Đổi mật khẩu
       </Button>
       <p className="text-center text-sm text-text-secondary">Sau khi đổi, mọi thiết bị đang đăng nhập sẽ bị đăng xuất.</p>

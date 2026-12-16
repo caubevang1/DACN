@@ -54,6 +54,9 @@ export type ProposalPage = {
   pending: Partial<Record<ProposalType, number>>;
 };
 
+/** What "approve all" would do now; `lowConfidence` counts the approvable ones below `threshold` (0–1). */
+export type ApproveAllPreview = { approvable: number; lowConfidence: number; heldBack: number; threshold: number; items: { id: number; fingerprint: string }[]; more: boolean };
+
 export type VenueBrief = {
   id: number;
   slug: string;

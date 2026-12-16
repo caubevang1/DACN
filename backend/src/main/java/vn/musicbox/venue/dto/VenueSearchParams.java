@@ -63,6 +63,8 @@ public record VenueSearchParams(
         @DateTimeFormat(pattern = "HH:mm")
         LocalTime to,
 
+        /** With both times given, false searches opening hours alone, true (default) requires an online room. */
+        Boolean availableOnly,
         Boolean openNow,
 
         /** A promotion running today */

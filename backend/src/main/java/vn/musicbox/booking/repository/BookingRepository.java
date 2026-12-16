@@ -2,6 +2,7 @@ package vn.musicbox.booking.repository;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.OffsetDateTime;
@@ -35,7 +36,7 @@ public class BookingRepository {
     private static final String SELECT = """
             SELECT b.id, b.room_id, r.name AS room_name, t.name AS room_type, v.id AS venue_id, v.name AS venue_name,
                    v.slug AS venue_slug, v.phone AS venue_phone,
-                   coalesce(v.address_norm, v.address_raw) AS venue_address, v.owner_id, b.user_id, u.display_name AS customer_name, b.kind,
+                   coalesce(v.address_norm, v.address_raw) AS venue_address, v.owner_id, b.user_id, coalesce(u.display_name, b.contact_name) AS customer_name, b.kind,
                    lower(b.period) AS start_at, upper(b.period) AS end_at, b.status, b.cancel_reason, b.expires_at,
                    b.price_total, b.price_detail::text AS price_detail, b.price_list_id, b.contact_phone, b.created_at,
                    b.request_id, b.party_size, b.cancel_note, b.checked_in_at, %s AS avatar_key
@@ -70,12 +71,12 @@ public class BookingRepository {
         }
     }
 
-    public record ActiveRules(long priceListId, Map<Long, List<Rule>> byRoomType) {
+    public record ActiveRules(Map<Long, List<Rule>> byRoomType) {
     }
 
     public record NewBooking(long roomId, Long userId, String kind, OffsetDateTime start, OffsetDateTime end,
             String status, OffsetDateTime expiresAt, Integer priceTotal, String priceDetail, Long priceListId,
-            String contactPhone, OffsetDateTime createdAt, UUID requestId, Integer partySize) {
+            String contactPhone, String contactName, OffsetDateTime createdAt, UUID requestId, Integer partySize) {
     }
 
     // ---------------------------------------------------------------- venue data
@@ -128,26 +129,25 @@ public class BookingRepository {
         return rooms(venueId).stream().filter(r -> r.id() == roomId).findFirst();
     }
 
-    public Optional<ActiveRules> activeRules(long venueId) {
-        Optional<Long> list = jdbc.sql("SELECT id FROM price_lists WHERE venue_id = ? AND status = 'ACTIVE'")
-                .param(venueId).query(Long.class).optional();
-        if (list.isEmpty()) {
-            return Optional.empty();
-        }
+    /** Resolve both calendar days of an overnight grid in one snapshot. */
+    public Optional<ActiveRules> activeRules(long venueId, LocalDate day) {
         Map<Long, List<Rule>> byType = new HashMap<>();
         jdbc.sql("""
-                SELECT room_type_id, day_group, start_time, end_time, price_per_hour
-                FROM price_rules WHERE price_list_id = ? ORDER BY id
+                SELECT d.day, r.price_list_id, r.room_type_id, r.day_group, r.start_time, r.end_time, r.price_per_hour
+                FROM (VALUES (CAST(? AS date)), (CAST(? AS date))) AS d(day)
+                JOIN price_rules r ON r.price_list_id = price_list_on(?, d.day)
+                ORDER BY d.day, r.id
                 """)
-                .param(list.get())
+                .params(day, day.plusDays(1), venueId)
                 .query((rs, i) -> {
                     Rule rule = new Rule(days(rs), rs.getObject("start_time", LocalTime.class),
-                            rs.getObject("end_time", LocalTime.class), rs.getInt("price_per_hour"));
+                            rs.getObject("end_time", LocalTime.class), rs.getInt("price_per_hour"),
+                            rs.getLong("price_list_id"), rs.getObject("day", LocalDate.class));
                     byType.computeIfAbsent(rs.getLong("room_type_id"), k -> new ArrayList<>()).add(rule);
                     return rule;
                 })
                 .list();
-        return Optional.of(new ActiveRules(list.get(), byType));
+        return byType.isEmpty() ? Optional.empty() : Optional.of(new ActiveRules(byType));
     }
 
     private static Set<Integer> days(ResultSet rs) throws SQLException {
@@ -240,15 +240,16 @@ public class BookingRepository {
     public long insert(NewBooking b) {
         return jdbc.sql("""
                 INSERT INTO bookings (room_id, user_id, kind, period, status, expires_at, price_total, price_detail,
-                                      price_list_id, contact_phone, created_at, request_id, party_size)
+                                      price_list_id, contact_phone, contact_name, created_at, request_id, party_size)
                 VALUES (:room, :user, :kind, tstzrange(:from, :to, '[)'), :status, :expires, :total,
-                        CAST(:detail AS jsonb), :list, :phone, :created, :request, :party)
+                        CAST(:detail AS jsonb), :list, :phone, :name, :created, :request, :party)
                 RETURNING id
                 """)
                 .param("room", b.roomId()).param("user", b.userId()).param("kind", b.kind())
                 .param("from", b.start()).param("to", b.end()).param("status", b.status())
                 .param("expires", b.expiresAt()).param("total", b.priceTotal()).param("detail", b.priceDetail())
-                .param("list", b.priceListId()).param("phone", b.contactPhone()).param("created", b.createdAt())
+                .param("list", b.priceListId()).param("phone", b.contactPhone()).param("name", b.contactName())
+                .param("created", b.createdAt())
                 .param("request", b.requestId()).param("party", b.partySize())
                 .query(Long.class).single();
     }
@@ -264,14 +265,14 @@ public class BookingRepository {
                 .params(status, cancelReason, id).update();
     }
 
-    public void extend(long id, OffsetDateTime end, Integer priceTotal, String priceDetail, Long priceListId) {
+    public void extend(long id, OffsetDateTime end, Integer priceTotal, String priceDetail) {
         jdbc.sql("""
                 UPDATE bookings SET period = tstzrange(lower(period), :end, '[)'), price_total = :total,
-                                    price_detail = CAST(:detail AS jsonb), price_list_id = :list
+                                    price_detail = CAST(:detail AS jsonb)
                 WHERE id = :id
                 """)
                 .param("end", end).param("total", priceTotal).param("detail", priceDetail)
-                .param("list", priceListId).param("id", id).update();
+                .param("id", id).update();
     }
 
     private static BookingRow row(ResultSet rs, int i) throws SQLException {

@@ -9,7 +9,8 @@ import type { useSentenceSearch } from "./useSentenceSearch";
 
 type Sentence = { sentence: ReturnType<typeof useSentenceSearch> };
 
-const PLACEHOLDER = "6 người dưới 200k ở Cầu Giấy tối nay";
+/** Placeholder of every venue search field (home, mobile, map). */
+export const SEARCH_PLACEHOLDER = "Nhập tên, địa chỉ…";
 
 /** The home search: a venue name or a sentence the AI reads. Filters have their own button. */
 export function SearchPill({ sentence }: Sentence) {
@@ -22,14 +23,14 @@ export function SearchPill({ sentence }: Sentence) {
     >
       <label className="flex h-full min-w-0 flex-1 cursor-text flex-col justify-center gap-0.5 rounded-full px-5 hover:bg-muted">
         <b className="flex items-center gap-1.5 text-xs font-semibold">
-          Bạn muốn hát thế nào? <AiTag className="px-[5px] py-px text-[10px]" />
+          Tìm quán <AiTag className="py-px" />
         </b>
         <input
           value={text}
           onChange={(e) => setText(e.target.value)}
           maxLength={200}
           enterKeyHint="search"
-          placeholder={PLACEHOLDER}
+          placeholder={SEARCH_PLACEHOLDER}
           aria-label="Tìm bằng câu tự nhiên"
           className="min-w-0 bg-transparent text-sm outline-none placeholder:text-text-secondary"
         />
@@ -61,7 +62,7 @@ export function SearchPillMobile({ params, sentence, onOpenFilters }: MobileProp
           onChange={(e) => setText(e.target.value)}
           maxLength={200}
           enterKeyHint="search"
-          placeholder="Bạn muốn hát thế nào?"
+          placeholder={SEARCH_PLACEHOLDER}
           aria-label="Tìm quán bằng tên hoặc câu tự nhiên"
           className="h-full min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none placeholder:font-semibold placeholder:text-foreground"
         />

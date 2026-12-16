@@ -28,9 +28,16 @@ A platform for finding and booking music box rooms (mini karaoke booths) in Hano
 
 - **AI always has a human reviewer.** Every AI result goes one way: source → job → proposal → review → official data. The worker connects to the database with a role that cannot write official tables, so even buggy code cannot skip the review step.
 - **Double booking is prevented in the database.** A booking stores its time as a `tstzrange` with an exclusion constraint; of two simultaneous requests for the same slot, only one succeeds.
-- **Job queue in PostgreSQL.** `FOR UPDATE SKIP LOCKED` plus `LISTEN/NOTIFY`, no separate message broker.
+- **Job queue in PostgreSQL.** `FOR UPDATE SKIP LOCKED` plus `LISTEN/NOTIFY`. Workers renew running jobs and use a unique claim token to finish or retry them. Handlers still need to tolerate repeated delivery after a crash.
 - **Sentence search: rules first, AI second.** A rule parser understands group size, price, ward, date and time; the language model is called only for what the rules could not understand (3-second limit, cache, rate limit). AI output is checked against an allow list and turned into the usual filters, never into SQL; on error or timeout the rest is searched as keywords.
 - **Geo search.** PostGIS for nearby venues, `pg_trgm` and `unaccent` for accent-insensitive name search. Overnight opening hours, 24-hour venues and price slots crossing midnight are handled by SQL functions (`venue_open_at`, `venue_open_during`, `price_rule_overlaps`).
+
+### Review and booking behavior
+
+- Fetch `GET /api/admin/proposals/approve-all/preview` before submitting `POST /api/admin/proposals/approve-all`. Send the preview's `items` array unchanged as `{"items":[{"id":123,"fingerprint":"…"}]}` and use the same optional `type` filter. Each batch contains up to 500 eligible proposals. The API rechecks the entries and reports changed or ineligible rows.
+- A booking uses the price valid at the time of use. Charges split at rate changes and local midnight. Extending a booking preserves existing charges and prices only the added time.
+- With both `from` and `to`, venue search requires one online room with capacity, prices and availability for the full interval. Set `availableOnly=false` to search by opening hours without checking room availability.
+- When upgrading, stop the old worker, let the API run Flyway migrations V10 through V12, then start the updated worker and frontend together with the updated API.
 
 ## Tech stack
 
@@ -100,7 +107,7 @@ The backend is one codebase run as two processes:
 Conventions:
 - A module only calls the `service` layer of another module.
 - `llm` is called only from `search` and from the worker's job handlers.
-- The schema changes only through new Flyway migrations (`V10__...`); migrations that have run are never edited.
+- Use a new Flyway migration for each schema change. Keep applied migrations unchanged.
 
 ## Running locally
 
@@ -167,7 +174,7 @@ The app's interface is in Vietnamese; menu names below are given as they appear 
 
 **Try the owner flow:**
 - Log in as `chuquan@example.com` (already owner of the sample venue) and open **Quán của tôi** (My venues):
-  - edit details, opening hours (overnight and 24-hour slots supported), rooms and prices. Saving publishes at once, marked as entered by the owner.
+  - edit details, opening hours (overnight and 24-hour slots supported), rooms and prices. New prices apply on their effective date in Hanoi. Saving again for the same future date replaces that scheduled list.
   - **Gửi bài mới** (Submit a post): paste a post or upload a price photo. The worker reads it and compares it with the data on display.
     - Nothing new: the owner gets a notification and has nothing else to do.
     - Changes found: a proposal waits for the owner. The **Xác nhận thay đổi** (Confirm changes) page lists each "old → new" line to accept, edit or drop. Accepted lines are published, marked as confirmed by the owner. If the venue data changed in the meantime, the page compares again before saving.
@@ -221,3 +228,17 @@ cd backend
 cd ..\frontend
 npm run lint && npm run build
 ```
+
+### Browser tests
+
+Run these commands from the repository root with Docker running, JDK 21, Node.js and port 3197 available. Install Chromium once and again after upgrading Playwright.
+
+```bat
+cd frontend
+npm ci
+npx playwright install chromium
+cd ..\backend
+.\mvnw.cmd test "-Dtest=BrowserE2eIT"
+```
+
+This opt-in test uses a disposable PostGIS database, a Spring HTTP server on a random local port and an isolated Next.js dev server. It exercises registration and search, conflicting reservations, owner confirmation, cancellation, extensions across a rate change, availability filters and admin approval. Playwright saves failure screenshots under `frontend/test-results/`.

@@ -7,6 +7,7 @@ import PasswordField from "@/components/auth/PasswordField";
 import { FormField } from "@/components/common/Field";
 import { Notice } from "@/components/common/Notice";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { nextPathFromLocation } from "@/lib/auth/redirect";
@@ -14,6 +15,7 @@ import { nextPathFromLocation } from "@/lib/auth/redirect";
 export default function LoginForm() {
   const { status, login } = useAuth();
   const router = useRouter();
+  const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,10 +40,10 @@ export default function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-4" noValidate>
-      <FormField label="Email" name="email" type="email" autoComplete="email" required autoFocus disabled={pending} />
+      <FormField label="Email" name="email" type="email" autoComplete="username" required autoFocus disabled={pending} />
       <PasswordField label="Mật khẩu" name="password" autoComplete="current-password" required disabled={pending} />
       {error && <Notice tone="danger">{error}</Notice>}
-      <Button type="submit" size="lg" className="w-full" loading={pending}>
+      <Button type="submit" size="lg" className="w-full" disabled={!hydrated} loading={pending}>
         Đăng nhập
       </Button>
       <div className="flex flex-wrap items-center justify-between gap-2 text-sm">

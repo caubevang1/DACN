@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.AfterEach;
@@ -35,6 +36,9 @@ class VenueSearchTests {
     private static final String LICI = "lici-music-box";
     private static final String SOL = "sol-music-box";
     private static final String MB68 = "musicbox-68-cau-giay";
+    private static final String LICI_HN = "lici-music-box-hoang-ngan";  // open 24 hours
+    private static final List<String> MSBOX = List.of(                   // one price list for the 4 MSBox venues
+            "music-box-xuan-thuy", "music-box-pho-vong", "music-box-vu-tong-phan", "music-box-my-dinh");
     private static final String HIDDEN = "karaoke-royal-ktv";
 
     @Autowired
@@ -114,39 +118,43 @@ class VenueSearchTests {
 
     @Test
     void filterByGroupSize() throws Exception {
-        assertThat(slugs("people=7")).containsExactlyInAnyOrder(LICI, MB68);
-        assertThat(slugs("people=6")).containsExactlyInAnyOrder(LICI, DEMO, MB68);
+        // Lici L 5-7, Musicbox 68 XL 7-10, IKA up to 6, Sugoi only 1-3, demo up to 6
+        assertThat(slugs("people=7")).contains(LICI, MB68).doesNotContain(DEMO, "ika-music-box", "sugoi-music-box");
+        assertThat(slugs("people=6")).contains(LICI, DEMO, MB68, "ika-music-box").doesNotContain("sugoi-music-box");
     }
 
     @Test
     void filterByPrice() throws Exception {
-        assertThat(slugs("maxPrice=32000")).containsExactlyInAnyOrder(DEMO, MB68);
-        assertThat(slugs("minPrice=120000")).containsExactlyInAnyOrder(LICI, MB68);
-        // group of 5: Musicbox 68 Box 4-6 30k and Lici L-Box 49k in the morning; demo venue's cheapest Family box 60k
-        assertThat(slugs("people=5&maxPrice=50000")).containsExactlyInAnyOrder(MB68, LICI);
+        // Lici's cheapest room is 39k, Sugoi's dearest 99k
+        assertThat(slugs("maxPrice=32000")).contains(DEMO, MB68).doesNotContain(LICI);
+        assertThat(slugs("minPrice=120000")).contains(LICI, MB68).doesNotContain(DEMO, "sugoi-music-box");
+        // group of 5: Musicbox 68 L 4-6 30k and IKA M 4-6 50k in the morning; Lici L 59k; demo's cheapest Family box 60k
+        assertThat(slugs("people=5&maxPrice=50000")).contains(MB68, "ika-music-box").doesNotContain(LICI, DEMO);
         search("people=5&sort=price")
                 .andExpect(jsonPath("$.items[0].slug").value(MB68))
                 .andExpect(jsonPath("$.items[0].priceFrom").value(30000))
-                .andExpect(jsonPath("$.items[1].slug").value(LICI))
-                .andExpect(jsonPath("$.items[1].priceFrom").value(49000))
-                .andExpect(jsonPath("$.items[1].priceConfirmedAt").value("2026-10-12"));
+                .andExpect(jsonPath("$.items[0].priceConfirmedAt").value("2026-12-15"))
+                .andExpect(jsonPath("$.items[1].priceFrom").value(32000));     // MSBox Static Box 4-5
     }
 
     @Test
     void timeWindowAcrossMidnightUsesOpeningHours() throws Exception {
-        List<String> late = slugs("date=2026-12-10&from=23:00&to=01:00&size=200");
+        List<String> late = slugs("availableOnly=false&date=2026-12-17&from=23:00&to=01:00&size=200");
         assertThat(late).contains(DEMO, SOL).doesNotContain(LICI, "ika-music-box");
     }
 
     @Test
     void priceFilterUsesRulesOfTheRequestedTime() throws Exception {
-        // Friday evening: demo Couple box 60k, Lici S-Box 89k
-        assertThat(slugs("date=2026-12-11&from=19:00&to=21:00&maxPrice=60000")).containsExactly(DEMO);
-        assertThat(slugs("date=2026-12-11&from=19:00&to=21:00&maxPrice=55000")).isEmpty();
+        // Friday evening: demo Couple box 60k, Musicbox 68 and MSBox 1-person box 60k (Mon-Fri), Lici S 99k
+        List<String> friday = new ArrayList<>(MSBOX);
+        friday.addAll(List.of(DEMO, MB68));
+        assertThat(slugs("availableOnly=false&date=2026-12-18&from=19:00&to=21:00&maxPrice=60000")).containsExactlyInAnyOrderElementsOf(friday);
+        assertThat(slugs("availableOnly=false&date=2026-12-18&from=19:00&to=21:00&maxPrice=55000")).isEmpty();
         // Thursday evening: Couple box 50k
-        assertThat(slugs("date=2026-12-10&from=19:00&to=21:00&maxPrice=55000")).containsExactly(DEMO);
-        // 01:00 Friday still belongs to "Thursday 18:00 - 02:00"; Musicbox 68's Friday starts at 00:00 (Box 1 30k)
-        assertThat(slugs("date=2026-12-11&from=00:30&to=01:30&maxPrice=50000")).containsExactlyInAnyOrder(DEMO, MB68);
+        assertThat(slugs("availableOnly=false&date=2026-12-17&from=19:00&to=21:00&maxPrice=55000")).containsExactly(DEMO);
+        // 01:00 Friday still belongs to "Thursday 18:00 - 02:00"; the Friday of the 24-hour venues starts at 00:00
+        // (Musicbox 68 S 15k, Lici Hoàng Ngân S 39k)
+        assertThat(slugs("availableOnly=false&date=2026-12-18&from=00:30&to=01:30&maxPrice=50000")).containsExactlyInAnyOrder(DEMO, MB68, LICI_HN);
     }
 
     @Test
@@ -189,7 +197,7 @@ class VenueSearchTests {
 
     @Test
     void detailShowsPriceListWithSource() throws Exception {
-        clock.set(LocalDateTime.of(2026, 12, 9, 12, 0));
+        clock.set(LocalDateTime.of(2026, 12, 16, 12, 0));
         mvc.perform(get("/api/venues/" + LICI))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Lici Music Box"))
@@ -199,20 +207,20 @@ class VenueSearchTests {
                 .andExpect(jsonPath("$.roomTypes[0].rooms").isNumber())
                 .andExpect(jsonPath("$.openingHours.length()").value(7))
                 .andExpect(jsonPath("$.priceList.origin").value("ADMIN"))
-                .andExpect(jsonPath("$.priceList.confirmedAt").value("2026-10-12"))
+                .andExpect(jsonPath("$.priceList.confirmedAt").value("2026-12-15"))
                 .andExpect(jsonPath("$.priceList.stale").value(false))
                 .andExpect(jsonPath("$.priceList.source.kind").value("IMAGE"))
-                .andExpect(jsonPath("$.priceList.source.url").value("https://www.facebook.com/share/18GX2BP5qo/"))
+                .andExpect(jsonPath("$.priceList.source.url").value("https://www.facebook.com/profile.php?id=61573898308321"))
                 .andExpect(jsonPath("$.priceList.groups.length()").value(3))
-                .andExpect(jsonPath("$.priceList.groups[0].roomType").value("S-Box"))
-                .andExpect(jsonPath("$.priceList.groups[0].rules.length()").value(4));
+                .andExpect(jsonPath("$.priceList.groups[0].roomType").value("S"))
+                .andExpect(jsonPath("$.priceList.groups[0].rules.length()").value(6));
     }
 
     @Test
     void priceListBecomesStaleAfter90Days() throws Exception {
-        clock.set(LocalDateTime.of(2027, 1, 10, 12, 0));       // exactly 90 days after 12/10/2026
+        clock.set(LocalDateTime.of(2027, 3, 15, 12, 0));       // exactly 90 days after 15/12/2026
         mvc.perform(get("/api/venues/" + LICI)).andExpect(jsonPath("$.priceList.stale").value(false));
-        clock.set(LocalDateTime.of(2027, 1, 11, 12, 0));
+        clock.set(LocalDateTime.of(2027, 3, 16, 12, 0));
         mvc.perform(get("/api/venues/" + LICI)).andExpect(jsonPath("$.priceList.stale").value(true));
     }
 

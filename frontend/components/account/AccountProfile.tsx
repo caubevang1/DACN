@@ -199,6 +199,8 @@ function PasswordForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3.5" noValidate>
+      {/* tells the password manager which saved account to update */}
+      <input type="email" name="username" autoComplete="username" value={user?.email ?? ""} readOnly hidden />
       <PasswordField
         label="Mật khẩu hiện tại"
         name="currentPassword"

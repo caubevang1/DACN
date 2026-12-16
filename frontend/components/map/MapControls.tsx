@@ -12,6 +12,8 @@ type Props = {
   place?: ControlsPlace;
   /** adds "Vị trí của tôi" on top of the zoom buttons */
   onLocate?: () => void;
+  /** the zoom buttons keep this point in place while it is in view, instead of the middle of the map */
+  focus?: { lat: number; lng: number };
   /** extra offset, e.g. above a bottom sheet */
   className?: string;
 };
@@ -20,7 +22,7 @@ const BUTTON =
   "flex size-[34px] cursor-pointer items-center justify-center bg-card text-zinc-700 hover:bg-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 
 /** Style A map buttons: a white stack of 34px buttons (locate, zoom in, zoom out) over the map. */
-export default function MapControls({ place = "top-right", onLocate, className }: Props) {
+export default function MapControls({ place = "top-right", onLocate, focus, className }: Props) {
   const map = useMap();
   const ref = useRef<HTMLDivElement>(null);
 
@@ -30,6 +32,12 @@ export default function MapControls({ place = "top-right", onLocate, className }
     L.DomEvent.disableClickPropagation(ref.current);
     L.DomEvent.disableScrollPropagation(ref.current);
   }, []);
+
+  function zoomBy(step: 1 | -1) {
+    const zoom = Math.min(map.getMaxZoom(), Math.max(map.getMinZoom(), map.getZoom() + step));
+    if (focus && map.getBounds().contains(focus)) map.setZoomAround(focus, zoom);
+    else map.setZoom(zoom);
+  }
 
   return (
     <div
@@ -46,10 +54,10 @@ export default function MapControls({ place = "top-right", onLocate, className }
           <Navigation className="size-4" aria-hidden />
         </button>
       )}
-      <button type="button" className={BUTTON} aria-label="Phóng to" onClick={() => map.zoomIn()}>
+      <button type="button" className={BUTTON} aria-label="Phóng to" onClick={() => zoomBy(1)}>
         <Plus className="size-4" aria-hidden />
       </button>
-      <button type="button" className={BUTTON} aria-label="Thu nhỏ" onClick={() => map.zoomOut()}>
+      <button type="button" className={BUTTON} aria-label="Thu nhỏ" onClick={() => zoomBy(-1)}>
         <Minus className="size-4" aria-hidden />
       </button>
     </div>

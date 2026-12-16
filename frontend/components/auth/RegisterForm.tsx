@@ -6,6 +6,7 @@ import PasswordField from "@/components/auth/PasswordField";
 import { FormField } from "@/components/common/Field";
 import { Notice } from "@/components/common/Notice";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { ApiError } from "@/lib/api/client";
 import { useAuth } from "@/lib/auth/AuthProvider";
 import { nextPathFromLocation } from "@/lib/auth/redirect";
@@ -13,6 +14,7 @@ import { nextPathFromLocation } from "@/lib/auth/redirect";
 export default function RegisterForm() {
   const { register } = useAuth();
   const router = useRouter();
+  const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -61,7 +63,7 @@ export default function RegisterForm() {
         error={fieldErrors.displayName}
         hint="Quán sẽ thấy tên này khi bạn đặt phòng."
       />
-      <FormField label="Email" name="email" type="email" autoComplete="email" required disabled={pending} error={fieldErrors.email} />
+      <FormField label="Email" name="email" type="email" autoComplete="username" required disabled={pending} error={fieldErrors.email} />
       <FormField
         label={
           <>
@@ -99,7 +101,7 @@ export default function RegisterForm() {
         error={fieldErrors.confirmPassword}
       />
       {error && <Notice tone="danger">{error}</Notice>}
-      <Button type="submit" size="lg" className="w-full" loading={pending}>
+      <Button type="submit" size="lg" className="w-full" disabled={!hydrated} loading={pending}>
         Tạo tài khoản
       </Button>
     </form>

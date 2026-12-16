@@ -4,6 +4,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -22,6 +23,20 @@ public final class ProposalDtos {
 
     /** {@code pending}: pending count per type. */
     public record ProposalPage(List<ProposalRow> items, long total, int page, int size, Map<String, Long> pending) {
+    }
+
+    /**
+     * What "approve all" would do now: {@code approvable} proposals go through, {@code lowConfidence} of them have a
+     * confidence below {@code threshold} (or none), {@code heldBack} stay pending.
+     */
+    public record ApproveAllPreview(int approvable, int lowConfidence, int heldBack, double threshold,
+            List<ApprovalItem> items, boolean more) {
+    }
+
+    public record ApprovalItem(long id, @NotBlank @Size(max = 64) String fingerprint) {
+    }
+
+    public record ApproveBatch(@NotNull @Size(min = 1, max = 500) List<@NotNull @Valid ApprovalItem> items) {
     }
 
     public record VenueBrief(long id, String slug, String name, String address, String ward, Double lat, Double lng,

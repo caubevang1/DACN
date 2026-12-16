@@ -23,7 +23,8 @@ class SearchPerformanceTests {
             "/api/venues?lat=21.0309&lng=105.7826&radiusKm=3",
             "/api/venues?lat=21.0309&lng=105.7826&radiusKm=20&sort=price",
             "/api/venues?q=man mat",
-            "/api/venues?people=5&maxPrice=120000&date=2026-12-11&from=19:00&to=23:00",
+            "/api/venues?people=5&maxPrice=120000&date=" + java.time.LocalDate.now(vn.musicbox.MutableClock.ZONE)
+                    .plusDays(2) + "&from=19:00&to=23:00",
             "/api/venues?openNow=true&size=200",
             "/api/venues/lici-music-box");
 

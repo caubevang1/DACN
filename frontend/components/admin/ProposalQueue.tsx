@@ -4,6 +4,8 @@ import { CheckCheck, CircleCheckBig, TriangleAlert, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AdminPage } from "@/components/admin/AdminPage";
+import type { ApproveAllPreview } from "@/lib/types/pipeline";
+import { ApproveAllDialog } from "@/components/admin/ApproveAllDialog";
 import { BulkBar, RowBox, SelectAllBox } from "@/components/admin/bulk/BulkBar";
 import { BulkNoteDialog } from "@/components/admin/bulk/BulkNoteDialog";
 import { BulkReportDialog } from "@/components/admin/bulk/BulkReportDialog";
@@ -11,7 +13,6 @@ import { useBulkAction } from "@/components/admin/bulk/useBulkAction";
 import { useSelection } from "@/components/admin/bulk/useSelection";
 import { adminSummaryChanged } from "@/components/admin/useAdminSummary";
 import { ConfidenceRing } from "@/components/common/ConfidenceMeter";
-import { ConfirmDialog } from "@/components/common/ConfirmDialog";
 import { Count } from "@/components/common/Count";
 import { EmptyState } from "@/components/common/EmptyState";
 import { Notice } from "@/components/common/Notice";
@@ -42,8 +43,6 @@ const TYPES = Object.keys(PROPOSAL_TYPE_LABEL) as ProposalType[];
 const ALL_TYPES = "__all";
 /** Most proposals one "approve all" call takes (matches the server). */
 const APPROVE_ALL_LIMIT = 500;
-const HELD_BACK =
-  "Đề xuất gộp quán, có cảnh báo, bảng giá có lỗi, vị trí gần đúng hoặc khác phường, dữ liệu quán đã đổi, hay vướng quy tắc 30 ngày được giữ lại để duyệt từng cái.";
 
 /** Proposal queue: highest confidence (or newest) first, filter by type and status; tick rows to approve or reject them together. */
 export default function ProposalQueue() {
@@ -88,6 +87,7 @@ export default function ProposalQueue() {
   }, [clear]);
   const bulk = useBulkAction(refresh);
   const waiting = pendingTab ? (current?.page?.total ?? 0) : 0;
+  const allQuery = type === ALL_TYPES ? "" : `?type=${type}`;
   const typeLabel = type === ALL_TYPES ? "" : ` loại ${PROPOSAL_TYPE_LABEL[type as ProposalType].toLowerCase()}`;
 
   async function approveSelected() {
@@ -101,9 +101,8 @@ export default function ProposalQueue() {
       setAsking(null);
   }
 
-  async function approveAll() {
-    const qs = type === ALL_TYPES ? "" : `?type=${type}`;
-    if (await bulk.run("all", `/admin/proposals/approve-all${qs}`, undefined, { done: (n) => `Đã duyệt ${n} đề xuất.` })) setAsking(null);
+  async function approveAll(items: ApproveAllPreview["items"]) {
+    if (await bulk.run("all", `/admin/proposals/approve-all${allQuery}`, { items }, { done: (n) => `Đã duyệt ${n} đề xuất.` })) setAsking(null);
   }
 
   function reset<T>(set: (v: T) => void) {
@@ -260,17 +259,17 @@ export default function ProposalQueue() {
         </Button>
       </BulkBar>
 
-      <ConfirmDialog
-        open={asking === "all"}
-        onOpenChange={(o) => setAsking(o ? "all" : null)}
-        title={`Duyệt ${Math.min(waiting, APPROVE_ALL_LIMIT)} đề xuất${typeLabel} đang chờ?`}
-        description={
-          HELD_BACK + (waiting > APPROVE_ALL_LIMIT ? ` Mỗi lần duyệt tối đa ${APPROVE_ALL_LIMIT} đề xuất; bấm lại để duyệt phần còn lại.` : "")
-        }
-        confirmLabel="Duyệt tất cả"
-        pending={bulk.pending === "all"}
-        onConfirm={() => void approveAll()}
-      />
+      {asking === "all" && (
+        <ApproveAllDialog
+          key={allQuery}
+          query={allQuery}
+          typeLabel={typeLabel}
+          limit={waiting > APPROVE_ALL_LIMIT ? APPROVE_ALL_LIMIT : null}
+          pending={bulk.pending === "all"}
+          onClose={() => setAsking(null)}
+          onConfirm={(items) => void approveAll(items)}
+        />
+      )}
       <BulkNoteDialog
         key={reload}
         open={asking === "reject"}

@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
@@ -68,7 +69,8 @@ public class JobQueue {
         jdbc.sql("""
                 INSERT INTO jobs (type, run_at, dedup_key) VALUES (:type, :now, :type)
                 ON CONFLICT (dedup_key) DO UPDATE
-                    SET status = 'PENDING', run_at = :now, attempts = 0, locked_until = NULL, last_error = NULL
+                    SET status = 'PENDING', run_at = :now, attempts = 0, locked_until = NULL, last_error = NULL,
+                        claim_token = NULL, finished_at = NULL
                     WHERE jobs.status IN ('DONE', 'FAILED')
                 """)
                 .param("type", type)
@@ -94,27 +96,27 @@ public class JobQueue {
     public Optional<Job> claim() {
         OffsetDateTime now = now();
         return jdbc.sql("""
-                UPDATE jobs SET status = 'RUNNING', locked_until = :lock, attempts = attempts + 1
+                UPDATE jobs SET status = 'RUNNING', locked_until = :lock, attempts = attempts + 1, claim_token = gen_random_uuid(), finished_at = NULL
                 WHERE id = (SELECT id FROM jobs
                             WHERE (status = 'PENDING' AND run_at <= :now)
                                OR (status = 'RUNNING' AND locked_until < :now AND attempts < :max)
                             ORDER BY run_at, id
                             FOR UPDATE SKIP LOCKED
                             LIMIT 1)
-                RETURNING id, type, payload::text AS payload, attempts
+                RETURNING id, type, payload::text AS payload, attempts, claim_token
                 """)
                 .param("now", now)
                 .param("lock", now.plus(LOCK))
                 .param("max", MAX_ATTEMPTS)
                 .query((rs, i) -> new Job(rs.getLong("id"), rs.getString("type"),
-                        json.readTree(rs.getString("payload")), rs.getInt("attempts")))
+                        json.readTree(rs.getString("payload")), rs.getInt("attempts"), rs.getObject("claim_token", UUID.class)))
                 .optional();
     }
 
     /** Fails expired RUNNING jobs that have no attempts left. */
     public int failExpired() {
         return jdbc.sql("""
-                UPDATE jobs SET status = 'FAILED', locked_until = NULL,
+                UPDATE jobs SET status = 'FAILED', locked_until = NULL, claim_token = NULL, finished_at = :now,
                                 last_error = 'Quá thời gian xử lý ở lần thử cuối'
                 WHERE status = 'RUNNING' AND locked_until < :now AND attempts >= :max
                 """)
@@ -123,31 +125,36 @@ public class JobQueue {
                 .update();
     }
 
-    public void complete(long id) {
-        jdbc.sql("UPDATE jobs SET status = 'DONE', locked_until = NULL, last_error = NULL, finished_at = ? WHERE id = ?")
-                .param(now())
-                .param(id)
-                .update();
+    /** A worker that has lost its lease must never overwrite its successor's status. */
+    private static final String OWNED = " WHERE id = :id AND status = 'RUNNING' AND claim_token = :token";
+
+    public boolean renew(Job job) {
+        OffsetDateTime now = now();
+        return jdbc.sql("UPDATE jobs SET locked_until = :until" + OWNED + " AND locked_until > :now")
+                .param("until", now.plus(LOCK)).param("now", now)
+                .param("id", job.id()).param("token", job.claimToken()).update() == 1;
     }
 
-    /** Records an error: reschedule if retryable with attempts left, otherwise FAILED. */
-    public void fail(Job job, String error, boolean retryable) {
+    public boolean complete(Job job) {
+        return finish(job, "DONE", null, null);
+    }
+
+    public boolean fail(Job job, String error, boolean retryable) {
         String message = error == null ? "Lỗi không rõ" : error.length() > 2000 ? error.substring(0, 2000) : error;
         if (retryable && job.attempts() < MAX_ATTEMPTS) {
-            jdbc.sql("""
-                    UPDATE jobs SET status = 'PENDING', locked_until = NULL, last_error = :error, run_at = :runAt
-                    WHERE id = :id
-                    """)
-                    .param("error", message)
-                    .param("runAt", now().plus(RETRY_DELAYS.get(job.attempts() - 1)))
-                    .param("id", job.id())
-                    .update();
-        } else {
-            jdbc.sql("UPDATE jobs SET status = 'FAILED', locked_until = NULL, last_error = :error WHERE id = :id")
-                    .param("error", message)
-                    .param("id", job.id())
-                    .update();
+            return finish(job, "PENDING", message, now().plus(RETRY_DELAYS.get(job.attempts() - 1)));
         }
+        return finish(job, "FAILED", message, null);
+    }
+
+    private boolean finish(Job job, String status, String error, OffsetDateTime retryAt) {
+        return jdbc.sql("""
+                UPDATE jobs SET status = :status, claim_token = NULL, locked_until = NULL,
+                    last_error = :error, run_at = coalesce(:retryAt, run_at), finished_at = :finished
+                """ + OWNED)
+                .param("status", status).param("error", error).param("retryAt", retryAt)
+                .param("finished", retryAt == null ? now() : null)
+                .param("id", job.id()).param("token", job.claimToken()).update() == 1;
     }
 
     private OffsetDateTime now() {

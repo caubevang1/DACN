@@ -102,14 +102,14 @@ public class VenueDetailRepository {
                 .list();
     }
 
-    public Optional<PriceListRow> activePriceList(long venueId) {
+    public Optional<PriceListRow> activePriceList(long venueId, LocalDate date) {
         return jdbc.sql("""
                 SELECT pl.id, pl.origin, pl.effective_from, pl.confirmed_at,
                        s.kind, s.channel, s.url, s.posted_at, s.collected_at
                 FROM price_lists pl LEFT JOIN sources s ON s.id = pl.source_id
-                WHERE pl.venue_id = ? AND pl.status = 'ACTIVE'
+                WHERE pl.id = price_list_on(?, ?)
                 """)
-                .param(venueId)
+                .params(venueId, date)
                 .query((rs, i) -> {
                     String kind = rs.getString("kind");
                     SourceView source = kind == null ? null

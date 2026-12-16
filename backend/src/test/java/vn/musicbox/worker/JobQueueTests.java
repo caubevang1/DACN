@@ -168,6 +168,25 @@ class JobQueueTests {
     }
 
     @Test
+    void reclaimedJobIgnoresOldWorkersEvenAfterCompletion() {
+        long id = queue.enqueue("test", Map.of(), null).orElseThrow();
+        var first = queue.claim().orElseThrow();
+        clock.set(NOW.plusMinutes(4));
+        assertThat(queue.renew(first)).isTrue();
+        clock.set(NOW.plusMinutes(6));
+        assertThat(queue.claim()).isEmpty();
+        clock.set(NOW.plusMinutes(10));
+        var second = queue.claim().orElseThrow();
+        assertThat(queue.renew(first)).isFalse();
+        assertThat(queue.complete(first)).isFalse();
+        assertThat(queue.fail(first, "late", false)).isFalse();
+        assertThat(status(id)).isEqualTo("RUNNING");
+        assertThat(queue.complete(second)).isTrue();
+        assertThat(queue.fail(first, "late", true)).isFalse();
+        assertThat(status(id)).isEqualTo("DONE");
+    }
+
+    @Test
     void dedupKeyPreventsDuplicateJobs() {
         assertThat(queue.enqueue("test", Map.of(), "test:1")).isPresent();
         assertThat(queue.enqueue("test", Map.of(), "test:1")).isEmpty();

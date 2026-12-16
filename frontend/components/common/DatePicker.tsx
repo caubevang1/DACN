@@ -16,6 +16,8 @@ type Props = {
   /** earliest selectable day (YYYY-MM-DD) */
   from?: string;
   to?: string;
+  /** days shown struck through (still selectable), such as the venue's closed days */
+  isClosed?: (day: string) => boolean;
   id?: string;
   className?: string;
   disabled?: boolean;
@@ -26,7 +28,7 @@ const toDate = (day: string) => new Date(`${day}T00:00:00`);
 const toDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** Select-looking button that opens a month calendar. Days are plain calendar dates, no time zone. */
-export function DatePicker({ value, onChange, format, placeholder = "Chọn ngày", from, to, id, className, disabled, ...rest }: Props) {
+export function DatePicker({ value, onChange, format, placeholder = "Chọn ngày", from, to, isClosed, id, className, disabled, ...rest }: Props) {
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -51,6 +53,8 @@ export function DatePicker({ value, onChange, format, placeholder = "Chọn ngà
           selected={value ? toDate(value) : undefined}
           defaultMonth={value ? toDate(value) : from ? toDate(from) : undefined}
           disabled={[...(from ? [{ before: toDate(from) }] : []), ...(to ? [{ after: toDate(to) }] : [])]}
+          modifiers={isClosed ? { closed: (d) => isClosed(toDay(d)) } : undefined}
+          modifiersClassNames={{ closed: "text-zinc-400 line-through" }}
           onSelect={(d) => {
             onChange(d ? toDay(d) : "");
             setOpen(false);

@@ -6,10 +6,12 @@ import { useState } from "react";
 import { FormField } from "@/components/common/Field";
 import { Notice } from "@/components/common/Notice";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { ApiError, apiRequest } from "@/lib/api/client";
 
 /** Asks for a reset link. The answer is the same whether the email has an account or not. */
 export default function ForgotPasswordForm() {
+  const hydrated = useHydrated();
   const [pending, setPending] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export default function ForgotPasswordForm() {
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
       <FormField label="Email" name="email" type="email" autoComplete="email" required autoFocus disabled={pending} />
       {error && <Notice tone="danger">{error}</Notice>}
-      <Button type="submit" size="lg" className="w-full" loading={pending}>
+      <Button type="submit" size="lg" className="w-full" disabled={!hydrated} loading={pending}>
         Gửi liên kết đặt lại
       </Button>
       <Link href="/login" className="self-center text-sm font-semibold underline underline-offset-2">

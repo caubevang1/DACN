@@ -18,6 +18,8 @@ type Props = MapOptions & {
   controls?: ControlsPlace | false;
   /** adds "Vị trí của tôi" to the buttons */
   onLocate?: () => void;
+  /** point the zoom buttons zoom around */
+  focus?: { lat: number; lng: number };
   children?: ReactNode;
 };
 
@@ -28,7 +30,7 @@ type Props = MapOptions & {
  * hit the removed map. Here the map is removed only once its container has really left the document;
  * when the page is shown again the map is just resized.
  */
-export default function MapView({ center, zoom, bounds, boundsOptions, className, controls = "top-right", onLocate, children, ...options }: Props) {
+export default function MapView({ center, zoom, bounds, boundsOptions, className, controls = "top-right", onLocate, focus, children, ...options }: Props) {
   const [context, setContext] = useState<LeafletContextInterface | null>(null);
   const mapRef = useRef<LeafletMap | null>(null);
   const nodeRef = useRef<HTMLDivElement | null>(null);
@@ -68,7 +70,7 @@ export default function MapView({ center, zoom, bounds, boundsOptions, className
       {context && (
         <LeafletContext value={context}>
           {children}
-          {controls && <MapControls place={controls} onLocate={onLocate} />}
+          {controls && <MapControls place={controls} onLocate={onLocate} focus={focus} />}
         </LeafletContext>
       )}
     </div>

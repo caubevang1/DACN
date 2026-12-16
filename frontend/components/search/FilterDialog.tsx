@@ -208,8 +208,17 @@ export default function FilterDialog({ open, onOpenChange, section, params, ward
             </FieldRow>
           </FieldGroup>
           <p className="text-[13px] text-text-secondary">
-            Chọn đủ hai giờ để lọc quán còn phòng. Khung qua nửa đêm (23:00 – 01:00) tính sang hôm sau.
+            Chọn giờ bắt đầu và kết thúc. Khung qua nửa đêm (23:00 – 01:00) tính sang hôm sau.
           </p>
+          {draft.from && draft.to && (
+            <SwitchRow
+              id="f-available"
+              label="Chỉ quán còn phòng đặt trực tuyến"
+              hint="Tắt để xem cả quán chỉ có thông tin giờ mở cửa."
+              checked={draft.availableOnly}
+              onChange={(v) => set("availableOnly", v)}
+            />
+          )}
         </Section>
 
         <Section title="Tiện lợi">

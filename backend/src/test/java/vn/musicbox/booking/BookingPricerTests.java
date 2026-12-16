@@ -62,6 +62,15 @@ class BookingPricerTests {
     }
 
     @Test
+    void changesInsideHalfHourAreProratedAndGapsCannotBeBooked() {
+        Rule first = new Rule(Set.of(1), LocalTime.of(9, 0), LocalTime.of(18, 15), 40000);
+        Rule second = new Rule(Set.of(1), LocalTime.of(18, 15), LocalTime.of(23, 0), 80000);
+        assertThat(BookingPricer.halfRate(List.of(first), at(14, 18, 0))).isNull();
+        assertThat(BookingPricer.halfRate(List.of(first, second), at(14, 18, 0))).isEqualTo(60000);
+        assertThat(BookingPricer.quote(List.of(first, second), at(14, 18, 0), at(14, 19, 0)).total()).isEqualTo(70000);
+    }
+
+    @Test
     void stepWithoutRuleIsRefused() {
         assertThatThrownBy(() -> BookingPricer.quote(RULES, at(14, 1, 30), at(14, 3, 0)))
                 .isInstanceOfSatisfying(ApiException.class, e -> {

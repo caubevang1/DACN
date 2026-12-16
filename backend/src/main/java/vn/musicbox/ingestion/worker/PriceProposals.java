@@ -46,7 +46,7 @@ public class PriceProposals {
         }
         Map<String, KnownRoomType> known = repo.roomTypes(venue.id());
         Checked checked = PriceRuleChecker.check(toDraft(result), known);
-        Optional<ActivePrice> current = repo.activePrice(venue.id());
+        Optional<ActivePrice> current = repo.priceForChange(venue.id(), checked.draft().effectiveFrom());
         if (checked.ok() && current.isPresent() && PriceRuleChecker.sameRules(checked.draft(), current.get().draft())) {
             return new Plan(Outcome.NO_NEW_INFO, Optional.empty());
         }

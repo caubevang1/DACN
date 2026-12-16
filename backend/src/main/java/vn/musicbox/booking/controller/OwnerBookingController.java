@@ -47,6 +47,16 @@ public class OwnerBookingController {
         return bookings.createManual(CurrentUser.id(), venueId, form);
     }
 
+    @PostMapping("/bookings/{id}/confirm")
+    public BookingView confirm(@PathVariable long venueId, @PathVariable long id) {
+        return bookings.decideRoom(CurrentUser.id(), venueId, id, true);
+    }
+
+    @PostMapping("/bookings/{id}/reject")
+    public BookingView reject(@PathVariable long venueId, @PathVariable long id) {
+        return bookings.decideRoom(CurrentUser.id(), venueId, id, false);
+    }
+
     /** Confirms every room still pending in the booking's request. */
     @PostMapping("/bookings/{id}/confirm-request")
     public List<BookingView> confirmRequest(@PathVariable long venueId, @PathVariable long id) {

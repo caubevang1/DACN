@@ -92,14 +92,25 @@ public class ProposalRepository {
         return new ProposalPage(items, total, page, size, pending);
     }
 
-    /** Pending ids in queue order (highest confidence first); {@code type} null = every type. */
-    public List<Long> pendingIds(String type, int limit) {
+    /**
+     * Pending ids for "approve all", highest confidence first; {@code type} null = every type. Events come last: each
+     * approval bumps the venue version, which would make the venue's other proposals stale but never its events.
+     */
+    public record Candidate(long id, boolean held) {
+    }
+
+    public List<Candidate> pendingCandidates(String type) {
+        // Skip common blockers in one query. The limit applies to eligible items, not the front of the queue.
         return jdbc.sql("""
-                SELECT p.id FROM proposals p
+                SELECT p.id, (v.status = 'MERGED' OR p.target_type = 'MERGE'
+                    OR (p.target_type <> 'EVENT' AND p.base_version IS NOT NULL AND p.base_version <> v.data_version)
+                    OR CASE WHEN jsonb_typeof(p.content->'warnings') = 'array'
+                            THEN jsonb_array_length(p.content->'warnings') > 0 ELSE false END) AS held
+                FROM proposals p JOIN venues v ON v.id = p.venue_id
                 WHERE p.status = 'PENDING' AND (CAST(:type AS text) IS NULL OR p.target_type = :type)
-                """ + " ORDER BY " + orderBy("confidence") + " LIMIT :limit")
-                .param("type", type).param("limit", limit)
-                .query(Long.class).list();
+                """ + " ORDER BY p.target_type = 'EVENT', " + orderBy("confidence"))
+                .param("type", type)
+                .query((rs, i) -> new Candidate(rs.getLong("id"), rs.getBoolean("held"))).list();
     }
 
     private static String orderBy(String sort) {
@@ -229,21 +240,35 @@ public class ProposalRepository {
         return ids;
     }
 
-    /** Active list becomes SUPERSEDED (kept: old bookings reference it). */
+    /** Removal retires all prices, including future changes. */
     public Optional<Long> supersedeActive(long venueId) {
+        return retirePrices(venueId, null, null);
+    }
+
+    /** For a future change only replace that same day. Today's update retires all elapsed overrides. */
+    public Optional<Long> retirePrices(long venueId, LocalDate today, LocalDate scheduledDay) {
+        String condition = scheduledDay != null ? " AND effective_from = :scheduled"
+                : today != null ? " AND effective_from <= :today" : "";
         return jdbc.sql("""
-                UPDATE price_lists SET status = 'SUPERSEDED' WHERE venue_id = ? AND status = 'ACTIVE' RETURNING id
+                WITH retired AS (
+                    UPDATE price_lists SET status = 'SUPERSEDED'
+                    WHERE venue_id = :venue AND status IN ('ACTIVE','SCHEDULED')
+                """ + condition + """
+                    RETURNING id, effective_from
+                )
+                SELECT id FROM retired ORDER BY effective_from DESC, id DESC LIMIT 1
                 """)
-                .param(venueId).query(Long.class).optional();
+                .param("venue", venueId).param("scheduled", scheduledDay).param("today", today)
+                .query(Long.class).optional();
     }
 
     public long insertPriceList(long venueId, Long sourceId, String origin, LocalDate effectiveFrom,
-            LocalDate confirmedAt) {
+            LocalDate confirmedAt, boolean scheduled) {
         return jdbc.sql("""
                 INSERT INTO price_lists (venue_id, source_id, origin, status, effective_from, confirmed_at)
-                VALUES (?, ?, ?, 'ACTIVE', ?, ?) RETURNING id
+                VALUES (?, ?, ?, ?, ?, ?) RETURNING id
                 """)
-                .params(venueId, sourceId, origin, effectiveFrom, confirmedAt)
+                .params(venueId, sourceId, origin, scheduled ? "SCHEDULED" : "ACTIVE", effectiveFrom, confirmedAt)
                 .query(Long.class).single();
     }
 

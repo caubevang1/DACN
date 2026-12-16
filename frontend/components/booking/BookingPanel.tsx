@@ -18,7 +18,7 @@ import { formatTime } from "@/lib/types/pipeline";
 import type { VenueDetail } from "@/lib/types/venue";
 import { formatDate, weekdayLong } from "@/lib/venue/format";
 import { SummaryCard, type PickedRoom } from "./BookingSummary";
-import DayStrip from "./DayStrip";
+import { DayNav } from "@/components/common/DayNav";
 import SlotGrid, { SlotLegend } from "./SlotGrid";
 
 const DAYS_AHEAD = 14;
@@ -191,12 +191,17 @@ export default function BookingPanel({ params }: { params: Promise<{ slug: strin
 
       <div className="flex items-start gap-8">
         <section className="flex min-w-0 flex-1 flex-col gap-5 max-md:gap-3 max-md:pt-3 md:rounded-card md:border md:border-border-soft md:bg-card md:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 max-md:hidden">
-            <h2 className="text-base font-semibold">1. Chọn ngày đặt phòng</h2>
-            <span className="text-sm text-text-secondary">Bấm chọn các ô 30 phút liên tiếp, có thể chọn nhiều phòng</span>
-          </div>
-          <DayStrip today={today} value={day} onChange={pickDay} lastDay={lastDay} isClosed={(d) => closedWeekdays.has(weekdayOf(d))} />
-          <p className="text-xs text-text-secondary md:hidden">Bấm các ô 30 phút liên tiếp, có thể chọn nhiều phòng. Vuốt ngang để xem thêm giờ.</p>
+          <DayNav
+            as="h2"
+            day={day}
+            today={today}
+            onChange={pickDay}
+            from={today}
+            to={lastDay}
+            isClosed={(d) => closedWeekdays.has(weekdayOf(d))}
+          />
+          <p className="text-sm text-text-secondary max-md:hidden">* Có thể chọn nhiều phòng</p>
+          <p className="text-xs text-text-secondary md:hidden">* Có thể chọn nhiều phòng. Vuốt ngang để xem thêm giờ.</p>
 
           <div className="space-y-3 empty:hidden">
             {taken && (

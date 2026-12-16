@@ -102,7 +102,7 @@ public final class OwnerDtos {
     public record OwnerVenueData(long id, String slug, String name, int dataVersion, boolean onlineBooking,
             List<HourRange> openingHours,
             List<RoomTypeView> roomTypes, List<RoomView> rooms, PriceDraft priceList, String priceOrigin,
-            LocalDate priceConfirmedAt, long awaitingConfirmation) {
+            LocalDate priceConfirmedAt, List<LocalDate> scheduledPriceDates, long awaitingConfirmation) {
     }
 
     // ------------------------------------------------------------ owner confirmation
